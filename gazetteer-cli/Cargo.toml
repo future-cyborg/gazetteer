@@ -1,0 +1,85 @@
+[package]
+name = "gazetteer-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+readme.workspace = true
+description = "Gazetteer CLI: JSON-over-stdio codebase mapping for AI agents. Tree-sitter indexing, PageRank symbol ranking, token-budgeted maps."
+keywords = ["cli", "ai-agents", "code-map", "tree-sitter", "pagerank"]
+categories = ["command-line-utilities", "development-tools", "artificial-intelligence"]
+
+[[bin]]
+name = "gazetteer"
+path = "src/main.rs"
+
+[lib]
+name = "gazetteer_cli"
+path = "src/lib.rs"
+
+[features]
+# Must match the default list in gazetteer-core/Cargo.toml; enforced by gazetteer-cli/tests/feature_parity_tests.rs.
+default = [
+    "lang-js",
+    "lang-ts",
+    "lang-python",
+    "lang-c",
+    "lang-cpp",
+    "lang-rust",
+    "lang-go",
+    "lang-elixir",
+    "lang-swift",
+    "lang-java",
+    "lang-ruby",
+    "lang-php",
+    "lang-csharp",
+    "lang-lua",
+    "lang-ocaml",
+    "lang-r",
+    "lang-solidity",
+    "lang-scala",
+    "lang-dart",
+    "lang-nix",
+]
+
+lang-js       = ["gazetteer-core/lang-js"]
+lang-ts       = ["gazetteer-core/lang-ts"]
+lang-python   = ["gazetteer-core/lang-python"]
+lang-c        = ["gazetteer-core/lang-c"]
+lang-cpp      = ["gazetteer-core/lang-cpp"]
+lang-rust     = ["gazetteer-core/lang-rust"]
+lang-go       = ["gazetteer-core/lang-go"]
+lang-elixir   = ["gazetteer-core/lang-elixir"]
+lang-swift    = ["gazetteer-core/lang-swift"]
+lang-java     = ["gazetteer-core/lang-java"]
+lang-ruby     = ["gazetteer-core/lang-ruby"]
+lang-php      = ["gazetteer-core/lang-php"]
+lang-csharp   = ["gazetteer-core/lang-csharp"]
+lang-lua      = ["gazetteer-core/lang-lua"]
+lang-ocaml    = ["gazetteer-core/lang-ocaml"]
+lang-r        = ["gazetteer-core/lang-r"]
+lang-solidity = ["gazetteer-core/lang-solidity"]
+lang-scala    = ["gazetteer-core/lang-scala"]
+lang-dart     = ["gazetteer-core/lang-dart"]
+lang-nix      = ["gazetteer-core/lang-nix"]
+
+[dependencies]
+gazetteer-core = { path = "../gazetteer-core", version = "0.1.0", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+clap = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+schemars = { workspace = true }
+strum = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1

@@ -1,0 +1,6 @@
+This is a file with an unrecognized extension.
+It should trigger the regex fallback parser.
+
+def some_function here
+class SomeClass definition
+fn another_function call

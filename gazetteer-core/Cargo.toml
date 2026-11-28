@@ -1,0 +1,100 @@
+[package]
+name = "gazetteer-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+readme.workspace = true
+description = "Core indexing, PageRank ranking, and map-generation pipeline for Gazetteer. Internal library split out of gazetteer-cli; no semver stability guarantees while pre-1.0 (standard SemVer: 0.x, breaking changes bump the minor version)."
+keywords = ["tree-sitter", "pagerank", "code-map", "ai-agents", "indexing"]
+categories = ["parsing", "development-tools", "artificial-intelligence"]
+
+[features]
+# Must match the default list in gazetteer-cli/Cargo.toml; enforced by gazetteer-cli/tests/feature_parity_tests.rs.
+default = [
+    "lang-js",
+    "lang-ts",
+    "lang-python",
+    "lang-c",
+    "lang-cpp",
+    "lang-rust",
+    "lang-go",
+    "lang-elixir",
+    "lang-swift",
+    "lang-java",
+    "lang-ruby",
+    "lang-php",
+    "lang-csharp",
+    "lang-lua",
+    "lang-ocaml",
+    "lang-r",
+    "lang-solidity",
+    "lang-scala",
+    "lang-dart",
+    "lang-nix",
+]
+
+lang-js       = ["dep:tree-sitter-javascript"]
+lang-ts       = ["dep:tree-sitter-typescript"]
+lang-python   = ["dep:tree-sitter-python"]
+lang-c        = ["dep:tree-sitter-c"]
+lang-cpp      = ["dep:tree-sitter-cpp"]
+lang-rust     = ["dep:tree-sitter-rust"]
+lang-go       = ["dep:tree-sitter-go"]
+lang-elixir   = ["dep:tree-sitter-elixir"]
+lang-swift    = ["dep:tree-sitter-swift"]
+lang-java     = ["dep:tree-sitter-java"]
+lang-ruby     = ["dep:tree-sitter-ruby"]
+lang-php      = ["dep:tree-sitter-php"]
+lang-csharp   = ["dep:tree-sitter-c-sharp"]
+lang-lua      = ["dep:tree-sitter-lua"]
+lang-ocaml    = ["dep:tree-sitter-ocaml"]
+lang-r        = ["dep:tree-sitter-r"]
+lang-solidity = ["dep:tree-sitter-solidity"]
+lang-scala    = ["dep:tree-sitter-scala"]
+lang-dart     = ["dep:tree-sitter-dart"]
+lang-nix      = ["dep:tree-sitter-nix"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+ignore = { workspace = true }
+tracing = { workspace = true }
+tree-sitter = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+schemars = { workspace = true }
+dirs = { workspace = true }
+strum = { workspace = true }
+
+# Optional language grammars
+tree-sitter-python     = { workspace = true, optional = true }
+tree-sitter-javascript = { workspace = true, optional = true }
+tree-sitter-typescript = { workspace = true, optional = true }
+tree-sitter-rust       = { workspace = true, optional = true }
+tree-sitter-go         = { workspace = true, optional = true }
+tree-sitter-c          = { workspace = true, optional = true }
+tree-sitter-cpp        = { workspace = true, optional = true }
+tree-sitter-elixir     = { workspace = true, optional = true }
+tree-sitter-swift      = { workspace = true, optional = true }
+tree-sitter-java       = { workspace = true, optional = true }
+tree-sitter-ruby       = { workspace = true, optional = true }
+tree-sitter-php        = { workspace = true, optional = true }
+tree-sitter-c-sharp    = { workspace = true, optional = true }
+tree-sitter-lua        = { workspace = true, optional = true }
+tree-sitter-ocaml      = { workspace = true, optional = true }
+tree-sitter-r          = { workspace = true, optional = true }
+tree-sitter-solidity   = { workspace = true, optional = true }
+# Exact pin: queries/scala_tags.scm is vendored from this version. Bump both together.
+tree-sitter-scala      = { version = "=0.26.14", optional = true }
+tree-sitter-dart       = { workspace = true, optional = true }
+# Exact pin: queries/nix_tags.scm is vendored from this version. Bump both together.
+tree-sitter-nix        = { version = "=0.3.0", optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+serial_test = { workspace = true }

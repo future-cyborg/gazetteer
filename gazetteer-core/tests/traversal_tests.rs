@@ -1,0 +1,1320 @@
+/// Workspace file traversal behavior tests.
+use gazetteer_core::parser::registry::ParserRegistry;
+use gazetteer_core::traversal::{FileMetadata, SkipReason};
+use gazetteer_core::types::IndexConfig;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/// A fake FileMetadata that returns controlled sizes and content.
+#[allow(dead_code)]
+struct FakeFileMetadata {
+    sizes: HashMap<PathBuf, u64>,
+    contents: HashMap<PathBuf, String>,
+    /// Default content for paths not in the map
+    default_content: Option<String>,
+}
+
+#[allow(dead_code)]
+impl FakeFileMetadata {
+    fn new() -> Self {
+        Self {
+            sizes: HashMap::new(),
+            contents: HashMap::new(),
+            default_content: None,
+        }
+    }
+
+    fn with_size(mut self, path: impl Into<PathBuf>, size: u64) -> Self {
+        self.sizes.insert(path.into(), size);
+        self
+    }
+
+    fn with_content(mut self, path: impl Into<PathBuf>, content: impl Into<String>) -> Self {
+        let p = path.into();
+        let c = content.into();
+        self.sizes.insert(p.clone(), c.len() as u64);
+        self.contents.insert(p, c);
+        self
+    }
+}
+
+#[allow(dead_code)]
+impl FileMetadata for FakeFileMetadata {
+    fn file_size(&self, path: &Path) -> std::io::Result<u64> {
+        if let Some(&size) = self.sizes.get(path) {
+            return Ok(size);
+        }
+        // Fall back to real filesystem
+        Ok(std::fs::metadata(path)?.len())
+    }
+
+    fn read_to_string(&self, path: &Path) -> std::io::Result<String> {
+        if let Some(content) = self.contents.get(path) {
+            return Ok(content.clone());
+        }
+        if let Some(ref default) = self.default_content {
+            return Ok(default.clone());
+        }
+        std::fs::read_to_string(path)
+    }
+}
+
+// ─── File Traversal Tests ─────────────────────────────────────────────────────
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_skips_lock_files() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    std::fs::write(workspace.join("main.py"), "def foo(): pass\n").unwrap();
+    std::fs::write(workspace.join("package-lock.json"), "{}").unwrap();
+    std::fs::write(workspace.join("Cargo.lock"), "# lock").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let skipped_names: Vec<&str> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == SkipReason::LockFile)
+        .map(|(p, _)| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        skipped_names.contains(&"package-lock.json"),
+        "package-lock.json should be skipped"
+    );
+    assert!(
+        skipped_names.contains(&"Cargo.lock"),
+        "Cargo.lock should be skipped"
+    );
+
+    let file_names: Vec<&str> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert!(
+        file_names.contains(&"main.py"),
+        "main.py should be included"
+    );
+}
+
+#[test]
+fn test_traversal_skips_minified_by_name() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    std::fs::write(workspace.join("app.js"), "function foo() {}").unwrap();
+    std::fs::write(workspace.join("bundle.min.js"), "function foo(){}").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let skipped_names: Vec<&str> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == SkipReason::Minified)
+        .map(|(p, _)| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        skipped_names.contains(&"bundle.min.js"),
+        "bundle.min.js should be skipped as minified"
+    );
+
+    // Edge case: ".min.js" has no prefix before ".min." — should NOT be skipped
+    let files_names: Vec<&str> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert!(
+        !skipped_names.contains(&"app.js"),
+        "app.js should not be skipped"
+    );
+    let _ = files_names; // used above indirectly via skipped_names check
+}
+
+#[test]
+fn test_traversal_does_not_skip_dotmin_prefix() {
+    // ".min.js" has no content before ".min." — documented pattern is *.min.* so it should NOT be skipped
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    std::fs::write(workspace.join(".min.js"), "function foo() {}").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let minified_skipped: Vec<_> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == SkipReason::Minified)
+        .collect();
+
+    assert!(
+        minified_skipped.is_empty(),
+        ".min.js should NOT be skipped as minified (no prefix before .min.)"
+    );
+}
+
+#[test]
+fn test_traversal_skips_minified_by_long_lines() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    // Create a file with a very long line (>500 chars)
+    let long_line = "x".repeat(501);
+    std::fs::write(workspace.join("minified.js"), &long_line).unwrap();
+    std::fs::write(workspace.join("normal.js"), "function foo() {}").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let skipped_names: Vec<&str> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == SkipReason::Minified)
+        .map(|(p, _)| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        skipped_names.contains(&"minified.js"),
+        "file with long lines should be skipped as minified"
+    );
+}
+
+#[test]
+fn test_traversal_skips_binary_files() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    // Write a binary file (contains null bytes)
+    std::fs::write(
+        workspace.join("image.png"),
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR",
+    )
+    .unwrap();
+    std::fs::write(workspace.join("main.py"), "def foo(): pass\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let skipped_names: Vec<&str> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == SkipReason::Binary)
+        .map(|(p, _)| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        skipped_names.contains(&"image.png"),
+        "binary file should be skipped"
+    );
+}
+
+#[test]
+fn test_traversal_skips_large_files() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let large_file = workspace.join("large.py");
+    std::fs::write(&large_file, "def foo(): pass\n").unwrap();
+
+    let config = IndexConfig {
+        max_file_size_bytes: 10, // very small limit
+        ..Default::default()
+    };
+
+    // Use fake metadata to report a large size without creating a real large file
+    let meta = FakeFileMetadata::new().with_size(large_file.clone(), 1_000_000);
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let skipped_names: Vec<&str> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == SkipReason::TooLarge)
+        .map(|(p, _)| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        skipped_names.contains(&"large.py"),
+        "large file should be skipped"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_respects_gitignore() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    // Initialize a git repo so .gitignore is respected
+    std::process::Command::new("git")
+        .args(["init"])
+        .current_dir(workspace)
+        .output()
+        .ok();
+
+    std::fs::write(workspace.join(".gitignore"), "ignored.py\n").unwrap();
+    std::fs::write(workspace.join("ignored.py"), "def foo(): pass\n").unwrap();
+    std::fs::write(workspace.join("included.py"), "def bar(): pass\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let file_names: Vec<&str> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        !file_names.contains(&"ignored.py"),
+        "gitignored file should not be traversed"
+    );
+    assert!(
+        file_names.contains(&"included.py"),
+        "non-ignored file should be included"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_respects_gazetteerignore() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    std::fs::write(workspace.join(".gazetteerignore"), "secret.py\n").unwrap();
+    std::fs::write(workspace.join("secret.py"), "def secret(): pass\n").unwrap();
+    std::fs::write(workspace.join("public.py"), "def public(): pass\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let file_names: Vec<&str> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        !file_names.contains(&"secret.py"),
+        ".gazetteerignore should exclude secret.py"
+    );
+    assert!(
+        file_names.contains(&"public.py"),
+        "public.py should be included"
+    );
+}
+
+#[test]
+fn test_traversal_skips_submodule_git_file() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    // Create a subdirectory with a .git FILE (submodule marker)
+    let submod = workspace.join("submodule");
+    std::fs::create_dir_all(&submod).unwrap();
+    std::fs::write(submod.join(".git"), "gitdir: ../.git/modules/submodule\n").unwrap();
+    std::fs::write(submod.join("sub.py"), "def sub(): pass\n").unwrap();
+    std::fs::write(workspace.join("main.py"), "def main(): pass\n").unwrap();
+
+    let config = IndexConfig {
+        index_submodules: false,
+        ..Default::default()
+    };
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let file_names: Vec<String> = result
+        .files
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+
+    assert!(
+        !file_names.iter().any(|f| f.contains("submodule")),
+        "submodule files should be skipped when index_submodules=false"
+    );
+}
+
+#[test]
+fn test_traversal_empty_workspace() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    assert!(
+        result.files.is_empty(),
+        "empty workspace should yield no files"
+    );
+}
+
+// ─── file_patterns Traversal Filter Tests ───────────────────────
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_file_patterns_allowlist_filters_non_matching() {
+    // With file_patterns = ["**/*.py"], only .py files should be included.
+    let dir = TempDir::new().unwrap();
+    let py_file = dir.path().join("main.py");
+    let rs_file = dir.path().join("lib.rs");
+    std::fs::write(&py_file, "def foo():\n    pass\n").unwrap();
+    std::fs::write(&rs_file, "fn bar() {}\n").unwrap();
+
+    let config = IndexConfig {
+        file_patterns: vec!["**/*.py".to_string()],
+        ..Default::default()
+    };
+
+    let registry = ParserRegistry::new();
+    let meta = gazetteer_core::traversal::RealFileMetadata;
+    let result =
+        gazetteer_core::traversal::traverse_workspace(dir.path(), &config, &meta, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
+
+    let file_names: Vec<String> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+        .collect();
+
+    assert!(
+        file_names.contains(&"main.py".to_string()),
+        "main.py should be included"
+    );
+    assert!(
+        !file_names.contains(&"lib.rs".to_string()),
+        "lib.rs should be excluded by file_patterns"
+    );
+
+    // lib.rs should appear in skipped with FilePattern reason
+    let skipped_names: Vec<_> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == gazetteer_core::traversal::SkipReason::FilePattern)
+        .map(|(p, _)| p.file_name().unwrap().to_string_lossy().to_string())
+        .collect();
+    assert!(
+        skipped_names.contains(&"lib.rs".to_string()),
+        "lib.rs should be in skipped with FilePattern reason"
+    );
+}
+
+#[cfg(all(feature = "lang-python", feature = "lang-rust"))]
+#[test]
+fn test_traversal_file_patterns_empty_includes_all() {
+    // With no file_patterns, all parseable files should be included.
+    let dir = TempDir::new().unwrap();
+    let py_file = dir.path().join("main.py");
+    let rs_file = dir.path().join("lib.rs");
+    std::fs::write(&py_file, "def foo():\n    pass\n").unwrap();
+    std::fs::write(&rs_file, "fn bar() {}\n").unwrap();
+
+    let config = IndexConfig::default();
+    let registry = ParserRegistry::new();
+    let meta = gazetteer_core::traversal::RealFileMetadata;
+    let result =
+        gazetteer_core::traversal::traverse_workspace(dir.path(), &config, &meta, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
+
+    let file_names: Vec<String> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+        .collect();
+
+    assert!(
+        file_names.contains(&"main.py".to_string()),
+        "main.py should be included"
+    );
+    assert!(
+        file_names.contains(&"lib.rs".to_string()),
+        "lib.rs should be included when no file_patterns"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[cfg(unix)]
+#[test]
+fn test_traversal_symlink_circular_loop() {
+    let dir = TempDir::new().unwrap();
+    let workspace = dir.path();
+
+    std::fs::write(workspace.join("main.py"), "def foo(): pass\n").unwrap();
+
+    // Create a circular symlink pointing back to the workspace.
+    std::os::unix::fs::symlink(workspace, workspace.join("loop_link")).unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let file_names: Vec<&str> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        file_names.contains(&"main.py"),
+        "main.py should be included"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_index_submodules_true() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    // Create a subdirectory with a .git FILE (submodule marker)
+    let submod = workspace.join("submodule");
+    std::fs::create_dir_all(&submod).unwrap();
+    std::fs::write(submod.join(".git"), "gitdir: ../.git/modules/submodule\n").unwrap();
+    std::fs::write(submod.join("sub.py"), "def sub(): pass\n").unwrap();
+    std::fs::write(workspace.join("main.py"), "def main(): pass\n").unwrap();
+
+    let registry = ParserRegistry::new();
+    let meta = FakeFileMetadata::new();
+
+    let include_config = IndexConfig {
+        index_submodules: true,
+        ..Default::default()
+    };
+    let include_result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &include_config, &meta, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
+
+    let include_files: Vec<String> = include_result
+        .files
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+
+    assert!(
+        include_files.iter().any(|p| p.contains("submodule")),
+        "submodule files should be included when index_submodules=true"
+    );
+
+    let exclude_config = IndexConfig {
+        index_submodules: false,
+        ..Default::default()
+    };
+    let exclude_result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &exclude_config, &meta, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
+
+    let exclude_files: Vec<String> = exclude_result
+        .files
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+
+    assert!(
+        !exclude_files.iter().any(|p| p.contains("submodule")),
+        "submodule files should be skipped when index_submodules=false"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_nested_gazetteerignore_respected() {
+    // A .gazetteerignore in a subdirectory should exclude files within that subdirectory.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let subdir = workspace.join("subdir");
+    std::fs::create_dir_all(&subdir).unwrap();
+    std::fs::write(subdir.join(".gazetteerignore"), "secret.py\n").unwrap();
+    std::fs::write(subdir.join("secret.py"), "def secret(): pass\n").unwrap();
+    std::fs::write(subdir.join("public.py"), "def public(): pass\n").unwrap();
+    std::fs::write(workspace.join("root.py"), "def root(): pass\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let file_names: Vec<String> = result
+        .files
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+
+    assert!(
+        !file_names.iter().any(|f| f.ends_with("subdir/secret.py")),
+        "nested .gazetteerignore should exclude secret.py in that subdirectory"
+    );
+    assert!(
+        file_names.iter().any(|f| f.ends_with("subdir/public.py")),
+        "public.py in subdirectory should still be included"
+    );
+    assert!(
+        file_names.iter().any(|f| f.ends_with("root.py")),
+        "root.py should be included"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_nested_gitignore_respected() {
+    // A .gitignore in a subdirectory should exclude files within that subdirectory.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    // Initialize a git repo so .gitignore files are respected
+    std::process::Command::new("git")
+        .args(["init"])
+        .current_dir(workspace)
+        .output()
+        .ok();
+
+    let subdir = workspace.join("subdir");
+    std::fs::create_dir_all(&subdir).unwrap();
+    std::fs::write(subdir.join(".gitignore"), "ignored.py\n").unwrap();
+    std::fs::write(subdir.join("ignored.py"), "def ignored(): pass\n").unwrap();
+    std::fs::write(subdir.join("included.py"), "def included(): pass\n").unwrap();
+    std::fs::write(workspace.join("root.py"), "def root(): pass\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let file_names: Vec<String> = result
+        .files
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+
+    assert!(
+        !file_names.iter().any(|f| f.ends_with("subdir/ignored.py")),
+        "nested .gitignore should exclude ignored.py in that subdirectory"
+    );
+    assert!(
+        file_names.iter().any(|f| f.ends_with("subdir/included.py")),
+        "included.py in subdirectory should still be included"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_workspace_subdirectory_of_git_repo() {
+    // When workspace_path is a subdirectory of a git repo, the ignore crate
+    // walks up to the git root and applies .gitignore rules from there.
+    let tmp = TempDir::new().unwrap();
+    let git_root = tmp.path();
+
+    // Initialize git repo at the root
+    std::process::Command::new("git")
+        .args(["init"])
+        .current_dir(git_root)
+        .output()
+        .ok();
+
+    // .gitignore at git root ignores a file in the subdir
+    std::fs::write(git_root.join(".gitignore"), "ignored.py\n").unwrap();
+
+    let subdir = git_root.join("subdir");
+    std::fs::create_dir_all(&subdir).unwrap();
+    std::fs::write(subdir.join("ignored.py"), "def ignored(): pass\n").unwrap();
+    std::fs::write(subdir.join("included.py"), "def included(): pass\n").unwrap();
+
+    // Traverse only the subdir, not the git root
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(&subdir, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let file_names: Vec<String> = result
+        .files
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+
+    assert!(
+        !file_names.iter().any(|f| f.ends_with("ignored.py")),
+        "parent .gitignore rules should apply when workspace is a subdirectory of a git repo"
+    );
+    assert!(
+        file_names.iter().any(|f| f.ends_with("included.py")),
+        "included.py should be traversed"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_workspace_not_in_git_repo() {
+    // When workspace_path is not inside any git repo, traversal should work
+    // normally without any .gitignore walking (no git root to walk up to).
+    // We use /tmp/opencode as a directory that is not a git repo.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    // Ensure there is no .git directory here (TempDir creates in /tmp which is not a git repo)
+    std::fs::write(workspace.join("main.py"), "def main(): pass\n").unwrap();
+    std::fs::write(workspace.join("utils.py"), "def util(): pass\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let file_names: Vec<&str> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        file_names.contains(&"main.py"),
+        "main.py should be included when workspace is not in a git repo"
+    );
+    assert!(
+        file_names.contains(&"utils.py"),
+        "utils.py should be included when workspace is not in a git repo"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_multiple_independent_git_repos() {
+    // A workspace containing multiple independent git repos (each with a .git/ directory)
+    // should traverse all repos and respect each repo's .gitignore independently.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    // repo_a: ignores ignored_a.py
+    let repo_a = workspace.join("repo_a");
+    std::fs::create_dir_all(&repo_a).unwrap();
+    std::process::Command::new("git")
+        .args(["init"])
+        .current_dir(&repo_a)
+        .output()
+        .ok();
+    std::fs::write(repo_a.join(".gitignore"), "ignored_a.py\n").unwrap();
+    std::fs::write(repo_a.join("ignored_a.py"), "def ignored_a(): pass\n").unwrap();
+    std::fs::write(repo_a.join("included_a.py"), "def included_a(): pass\n").unwrap();
+
+    // repo_b: ignores ignored_b.py
+    let repo_b = workspace.join("repo_b");
+    std::fs::create_dir_all(&repo_b).unwrap();
+    std::process::Command::new("git")
+        .args(["init"])
+        .current_dir(&repo_b)
+        .output()
+        .ok();
+    std::fs::write(repo_b.join(".gitignore"), "ignored_b.py\n").unwrap();
+    std::fs::write(repo_b.join("ignored_b.py"), "def ignored_b(): pass\n").unwrap();
+    std::fs::write(repo_b.join("included_b.py"), "def included_b(): pass\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let file_names: Vec<String> = result
+        .files
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+
+    assert!(
+        file_names
+            .iter()
+            .any(|f| f.ends_with("repo_a/included_a.py")),
+        "included_a.py from repo_a should be traversed"
+    );
+    assert!(
+        file_names
+            .iter()
+            .any(|f| f.ends_with("repo_b/included_b.py")),
+        "included_b.py from repo_b should be traversed"
+    );
+    assert!(
+        !file_names
+            .iter()
+            .any(|f| f.ends_with("repo_a/ignored_a.py")),
+        "ignored_a.py should be excluded by repo_a's .gitignore"
+    );
+    assert!(
+        !file_names
+            .iter()
+            .any(|f| f.ends_with("repo_b/ignored_b.py")),
+        "ignored_b.py should be excluded by repo_b's .gitignore"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_git_directory_always_traversed() {
+    // A directory containing a .git/ DIRECTORY (independent repo, not a submodule)
+    // should always be traversed regardless of index_submodules setting.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    // Create a subdirectory with a .git/ DIRECTORY (independent repo)
+    let repo = workspace.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::process::Command::new("git")
+        .args(["init"])
+        .current_dir(&repo)
+        .output()
+        .ok();
+    std::fs::write(repo.join("repo.py"), "def repo_func(): pass\n").unwrap();
+    std::fs::write(workspace.join("main.py"), "def main(): pass\n").unwrap();
+
+    let registry = ParserRegistry::new();
+    let meta = FakeFileMetadata::new();
+
+    // With index_submodules=false, .git/ DIRECTORY repos should still be traversed
+    let config = IndexConfig {
+        index_submodules: false,
+        ..Default::default()
+    };
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let file_names: Vec<String> = result
+        .files
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+
+    assert!(
+        file_names.iter().any(|f| f.ends_with("repo/repo.py")),
+        "repo.py inside a .git/ directory repo should be traversed even with index_submodules=false"
+    );
+    assert!(
+        file_names.iter().any(|f| f.ends_with("main.py")),
+        "main.py should be included"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_exclude_patterns() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let src_dir = workspace.join("src");
+    let tests_dir = workspace.join("tests");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    std::fs::create_dir_all(&tests_dir).unwrap();
+
+    std::fs::write(src_dir.join("main.py"), "def main(): pass\n").unwrap();
+    std::fs::write(tests_dir.join("test_main.py"), "def test_main(): pass\n").unwrap();
+
+    let config = IndexConfig {
+        exclude_patterns: vec!["tests/**".to_string()],
+        ..Default::default()
+    };
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let file_names: Vec<String> = result
+        .files
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+
+    assert!(
+        file_names.iter().any(|p| p.contains("src/main.py")),
+        "src/main.py should be included"
+    );
+    assert!(
+        !file_names.iter().any(|p| p.contains("tests/test_main.py")),
+        "tests/test_main.py should be excluded by exclude_patterns"
+    );
+}
+
+// ─── Skip Reason Accounting Tests ─────────────────────────────────
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_skipped_contains_gitignore_reason() {
+    // Verifies that gitignored files appear in `skipped` with SkipReason::Gitignore.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    // Initialize a git repo so .gitignore is respected.
+    std::process::Command::new("git")
+        .args(["init"])
+        .current_dir(workspace)
+        .output()
+        .ok();
+
+    std::fs::write(workspace.join(".gitignore"), "ignored.py\n").unwrap();
+    std::fs::write(workspace.join("ignored.py"), "def foo(): pass\n").unwrap();
+    std::fs::write(workspace.join("included.py"), "def bar(): pass\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let gitignore_skipped: Vec<&str> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == SkipReason::Gitignore)
+        .map(|(p, _)| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        gitignore_skipped.contains(&"ignored.py"),
+        "ignored.py should appear in skipped with SkipReason::Gitignore"
+    );
+
+    let file_names: Vec<&str> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert!(
+        file_names.contains(&"included.py"),
+        "included.py should still be traversed"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_skipped_contains_gazetteerignore_reason() {
+    // Verifies that .gazetteerignore-filtered files appear in `skipped` with SkipReason::GazetteerIgnore.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    std::fs::write(workspace.join(".gazetteerignore"), "secret.py\n").unwrap();
+    std::fs::write(workspace.join("secret.py"), "def secret(): pass\n").unwrap();
+    std::fs::write(workspace.join("public.py"), "def public(): pass\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let gazetteerignore_skipped: Vec<&str> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == SkipReason::GazetteerIgnore)
+        .map(|(p, _)| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        gazetteerignore_skipped.contains(&"secret.py"),
+        "secret.py should appear in skipped with SkipReason::GazetteerIgnore"
+    );
+
+    let file_names: Vec<&str> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert!(
+        file_names.contains(&"public.py"),
+        "public.py should still be traversed"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_skipped_contains_exclude_pattern_reason() {
+    // Verifies that exclude_pattern-filtered files appear in `skipped` with SkipReason::ExcludePattern.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let tests_dir = workspace.join("tests");
+    std::fs::create_dir_all(&tests_dir).unwrap();
+    std::fs::write(tests_dir.join("test_foo.py"), "def test_foo(): pass\n").unwrap();
+    std::fs::write(workspace.join("main.py"), "def main(): pass\n").unwrap();
+
+    let config = IndexConfig {
+        exclude_patterns: vec!["tests/**".to_string()],
+        ..Default::default()
+    };
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let exclude_skipped: Vec<String> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == SkipReason::ExcludePattern)
+        .map(|(p, _)| p.to_string_lossy().to_string())
+        .collect();
+
+    assert!(
+        exclude_skipped.iter().any(|p| p.contains("test_foo.py")),
+        "test_foo.py should appear in skipped with SkipReason::ExcludePattern"
+    );
+
+    let file_names: Vec<&str> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert!(
+        file_names.contains(&"main.py"),
+        "main.py should still be traversed"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_large_text_file_rejected_without_full_buffering() {
+    // Verifies that a large text file is rejected by the size filter.
+    // Uses FakeFileMetadata to report a large size without creating a real large file,
+    // confirming the size check runs before full content buffering.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let large_file = workspace.join("large.py");
+    // Write a small file on disk — FakeFileMetadata will report a large size.
+    std::fs::write(&large_file, "def foo(): pass\n").unwrap();
+    std::fs::write(workspace.join("small.py"), "def bar(): pass\n").unwrap();
+
+    let config = IndexConfig {
+        max_file_size_bytes: 100,
+        ..Default::default()
+    };
+
+    // FakeFileMetadata reports large.py as 10 MB without actually creating a large file.
+    let meta = FakeFileMetadata::new().with_size(large_file.clone(), 10_000_000);
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let too_large_skipped: Vec<&str> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == SkipReason::TooLarge)
+        .map(|(p, _)| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        too_large_skipped.contains(&"large.py"),
+        "large.py should be skipped with SkipReason::TooLarge"
+    );
+
+    let file_names: Vec<&str> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert!(
+        file_names.contains(&"small.py"),
+        "small.py should still be traversed"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_traversal_git_info_exclude_skips_file() {
+    // Files listed in .git/info/exclude should be skipped with SkipReason::Gitignore.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    std::process::Command::new("git")
+        .args(["init"])
+        .current_dir(workspace)
+        .output()
+        .ok();
+
+    // Write to .git/info/exclude
+    let git_info = workspace.join(".git").join("info");
+    std::fs::create_dir_all(&git_info).unwrap();
+    std::fs::write(git_info.join("exclude"), "excluded_local.py\n").unwrap();
+    std::fs::write(workspace.join("excluded_local.py"), "def foo(): pass\n").unwrap();
+    std::fs::write(workspace.join("included.py"), "def bar(): pass\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let gitignore_skipped: Vec<&str> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == SkipReason::Gitignore)
+        .map(|(p, _)| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        gitignore_skipped.contains(&"excluded_local.py"),
+        "file in .git/info/exclude should be skipped with SkipReason::Gitignore"
+    );
+
+    let file_names: Vec<&str> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert!(
+        file_names.contains(&"included.py"),
+        "included.py should be traversed"
+    );
+}
+
+#[test]
+fn test_traversal_gazetteerignore_wins_over_exclude_patterns() {
+    // A file matching both .gazetteerignore and exclude_patterns should be reported
+    // as SkipReason::GazetteerIgnore (gazetteerignore has higher priority).
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    std::fs::write(workspace.join(".gazetteerignore"), "both.py\n").unwrap();
+    std::fs::write(workspace.join("both.py"), "def both(): pass\n").unwrap();
+
+    let config = IndexConfig {
+        exclude_patterns: vec!["both.py".to_string()],
+        ..Default::default()
+    };
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let skip_reason = result
+        .skipped
+        .iter()
+        .find(|(p, _)| p.file_name().unwrap().to_str().unwrap() == "both.py")
+        .map(|(_, r)| r.clone());
+
+    assert_eq!(
+        skip_reason,
+        Some(SkipReason::GazetteerIgnore),
+        "file matching both .gazetteerignore and exclude_patterns should report GazetteerIgnore"
+    );
+}
+
+#[test]
+fn test_traversal_binary_wins_over_too_large() {
+    // A file that is both binary (non-UTF-8) and exceeds max_file_size_bytes should
+    // be reported as SkipReason::Binary (filter 7 before filter 8).
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let binary_file = workspace.join("binary_large.bin");
+    // Write actual binary content (non-UTF-8)
+    std::fs::write(&binary_file, b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR").unwrap();
+
+    let config = IndexConfig {
+        max_file_size_bytes: 5, // very small limit — file exceeds it
+        ..Default::default()
+    };
+
+    // FakeFileMetadata: read_to_string returns Err (simulating binary), file_size returns large
+    // We need a custom FakeFileMetadata that returns Err for read_to_string.
+    // Use the real filesystem — the actual binary file will fail read_to_string.
+    let meta = FakeFileMetadata::new().with_size(binary_file.clone(), 1_000_000);
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let skip_reason = result
+        .skipped
+        .iter()
+        .find(|(p, _)| p.file_name().unwrap().to_str().unwrap() == "binary_large.bin")
+        .map(|(_, r)| r.clone());
+
+    assert_eq!(
+        skip_reason,
+        Some(SkipReason::Binary),
+        "binary file should be reported as Binary even if it also exceeds max_file_size_bytes"
+    );
+}
+
+#[test]
+fn test_traversal_skips_all_lock_files() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let lock_files = [
+        "package-lock.json",
+        "yarn.lock",
+        "Cargo.lock",
+        "poetry.lock",
+        "Gemfile.lock",
+        "composer.lock",
+    ];
+
+    for name in &lock_files {
+        std::fs::write(workspace.join(name), "# lock content").unwrap();
+    }
+    std::fs::write(workspace.join("main.py"), "def foo(): pass\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let lock_skipped: Vec<&str> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == SkipReason::LockFile)
+        .map(|(p, _)| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    for name in &lock_files {
+        assert!(
+            lock_skipped.contains(name),
+            "{} should be skipped as a lock file",
+            name
+        );
+    }
+}
+
+// ─── .gazetteerignore in non-git workspace ─────────────────────────────────────
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_gazetteerignore_respected_in_non_git_workspace() {
+    // When the workspace is not inside any git repo, .gazetteerignore should still
+    // be honoured.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    // No .git directory — this is a plain directory, not a git repo.
+    std::fs::write(workspace.join("main.py"), "def main(): pass\n").unwrap();
+    std::fs::write(workspace.join("secret.py"), "PASSWORD = 'hunter2'\n").unwrap();
+    std::fs::write(workspace.join(".gazetteerignore"), "secret.py\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let registry = ParserRegistry::new();
+
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+
+    let file_names: Vec<&str> = result
+        .files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+
+    assert!(
+        file_names.contains(&"main.py"),
+        "main.py should be included, got: {file_names:?}"
+    );
+    assert!(
+        !file_names.contains(&"secret.py"),
+        "secret.py should be excluded by .gazetteerignore in non-git workspace, got: {file_names:?}"
+    );
+
+    let gazetteerignore_skipped: Vec<&str> = result
+        .skipped
+        .iter()
+        .filter(|(_, r)| *r == SkipReason::GazetteerIgnore)
+        .map(|(p, _)| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert!(
+        gazetteerignore_skipped.contains(&"secret.py"),
+        "secret.py should appear in skipped with GazetteerIgnore reason, got: {gazetteerignore_skipped:?}"
+    );
+}
