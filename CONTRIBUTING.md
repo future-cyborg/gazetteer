@@ -11,7 +11,7 @@ Thanks for your interest in contributing! This guide covers setup, the checks ev
    cd gazetteer
    ```
 
-2. Install Rust stable via [rustup](https://rustup.rs). The workspace uses edition 2024 and has an MSRV of **Rust 1.85** (`rust-version` in `Cargo.toml`), so any stable toolchain at or above that version works.
+2. Install Rust stable via [rustup](https://rustup.rs). The workspace uses edition 2024 and has an MSRV of **Rust 1.89** (`rust-version` in `Cargo.toml`), so any stable toolchain at or above that version works.
 
 3. Install a C compiler and libc headers. Tree-sitter grammars and the bundled SQLite (via `rusqlite`'s `bundled` feature) are compiled from source during the build.
    - Debian/Ubuntu: `sudo apt-get install -y build-essential`

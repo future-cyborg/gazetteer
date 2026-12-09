@@ -37,16 +37,16 @@ pub fn service_query_symbols(
 
         for sym in &cached.symbols {
             // Filter by symbol_name
-            if let Some(ref name) = req.query.symbol_name {
-                if !sym.name.contains(name.as_str()) {
-                    continue;
-                }
+            if let Some(ref name) = req.query.symbol_name
+                && !sym.name.contains(name.as_str())
+            {
+                continue;
             }
             // Filter by kind
-            if let Some(ref kind) = req.query.kind {
-                if sym.kind.to_string() != *kind {
-                    continue;
-                }
+            if let Some(ref kind) = req.query.kind
+                && sym.kind.to_string() != *kind
+            {
+                continue;
             }
 
             // Multi-line context: up to 5 lines starting at the symbol's line

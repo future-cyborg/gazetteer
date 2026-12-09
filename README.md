@@ -23,7 +23,7 @@ gazetteer schema
 cargo install gazetteer-cli
 ```
 
-Requires a C compiler toolchain (`cc`/`gcc`/`clang` + `make`) — tree-sitter grammars and the bundled SQLite (via `rusqlite`'s `bundled` feature) are compiled from source. MSRV is Rust 1.85 (edition 2024).
+Requires a C compiler toolchain (`cc`/`gcc`/`clang` + `make`) — tree-sitter grammars and the bundled SQLite (via `rusqlite`'s `bundled` feature) are compiled from source. MSRV is Rust 1.89 (edition 2024).
 
 ## Supported languages
 

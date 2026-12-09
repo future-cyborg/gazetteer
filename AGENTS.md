@@ -68,7 +68,7 @@ The map cache uses "last result" semantics: one entry per workspace, overwritten
 
 ## Rust Toolchain
 
-Requires Rust stable, edition 2024 (rust-version 1.85 — see `Cargo.toml`'s `[workspace.package]`). A C compiler (gcc/clang) and libc headers are required for build scripts (bundled SQLite via `rusqlite`, tree-sitter grammar compilation).
+Requires Rust stable, edition 2024 (rust-version 1.89 — see `Cargo.toml`'s `[workspace.package]`). A C compiler (gcc/clang) and libc headers are required for build scripts (bundled SQLite via `rusqlite`, tree-sitter grammar compilation).
 
 If `cargo` is not on your PATH, install Rust via https://rustup.rs.
 
