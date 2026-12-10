@@ -46,6 +46,31 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
 
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo llvm-cov --workspace --locked --lcov --output-path lcov.info
+      # The repo is public. The v7 action README says an upload token is
+      # required, and tokenless uploads are documented only for fork PRs; the
+      # secret is passed through anyway (empty when unset). If the repo ever
+      # goes private, CODECOV_TOKEN must be set in repo secrets. Upload errors
+      # do not fail CI (fail_ci_if_error: false).
+      - uses: codecov/codecov-action@v7
+        with:
+          files: lcov.info
+          disable_search: true
+          fail_ci_if_error: false
+          token: ${{ secrets.CODECOV_TOKEN }}
+
   msrv:
     name: msrv (1.89)
     runs-on: ubuntu-latest
