@@ -79,3 +79,8 @@ lto = true
 strip = true
 codegen-units = 1
 
+# The profile that 'dist' will build with. Inherits [profile.release] unchanged so
+# dist binaries match a plain `cargo build --release`.
+[profile.dist]
+inherits = "release"
+
