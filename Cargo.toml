@@ -13,7 +13,6 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/future-cyborg/gazetteer"
 homepage = "https://github.com/future-cyborg/gazetteer"
 authors = ["Yesha <19738995+future-cyborg@users.noreply.github.com>"]
-readme = "README.md"
 
 [workspace.dependencies]
 # Serialization

@@ -7,7 +7,8 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
-readme.workspace = true
+# Local crate README (the workspace-root README lives outside this package directory).
+readme = "README.md"
 description = "Gazetteer CLI: JSON-over-stdio codebase mapping for AI agents. Tree-sitter indexing, PageRank symbol ranking, token-budgeted maps."
 keywords = ["cli", "ai-agents", "code-map", "tree-sitter", "pagerank"]
 categories = ["command-line-utilities", "development-tools", "artificial-intelligence"]
@@ -79,6 +80,10 @@ strum = { workspace = true }
 [dev-dependencies]
 tempfile = { workspace = true }
 
+# NOTE: This block only takes effect when gazetteer-cli is built standalone, outside the
+# workspace (e.g. `cargo install gazetteer-cli` from crates.io). In a workspace build, Cargo
+# ignores profiles declared in non-root member manifests; the root Cargo.toml's
+# [profile.release] is what applies. Keep both in sync; do not remove this block as dead config.
 [profile.release]
 lto = true
 strip = true

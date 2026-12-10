@@ -7,10 +7,13 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
-readme.workspace = true
+# Local crate README (the workspace-root README lives outside this package directory).
+readme = "README.md"
 description = "Core indexing, PageRank ranking, and map-generation pipeline for Gazetteer. Internal library split out of gazetteer-cli; no semver stability guarantees while pre-1.0 (standard SemVer: 0.x, breaking changes bump the minor version)."
 keywords = ["tree-sitter", "pagerank", "code-map", "ai-agents", "indexing"]
 categories = ["parsing", "development-tools", "artificial-intelligence"]
+# Test suite and fixtures are for in-repo development only; `exclude` affects packaging/publish, not local builds or tests.
+exclude = ["tests/"]
 
 [features]
 # Must match the default list in gazetteer-cli/Cargo.toml; enforced by gazetteer-cli/tests/feature_parity_tests.rs.
