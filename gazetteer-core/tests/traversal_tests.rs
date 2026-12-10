@@ -378,7 +378,7 @@ fn test_traversal_skips_submodule_git_file() {
     let file_names: Vec<String> = result
         .files
         .iter()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
 
     assert!(
@@ -552,7 +552,7 @@ fn test_traversal_index_submodules_true() {
     let include_files: Vec<String> = include_result
         .files
         .iter()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
 
     assert!(
@@ -572,7 +572,7 @@ fn test_traversal_index_submodules_true() {
     let exclude_files: Vec<String> = exclude_result
         .files
         .iter()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
 
     assert!(
@@ -606,7 +606,7 @@ fn test_traversal_nested_gazetteerignore_respected() {
     let file_names: Vec<String> = result
         .files
         .iter()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
 
     assert!(
@@ -655,7 +655,7 @@ fn test_traversal_nested_gitignore_respected() {
     let file_names: Vec<String> = result
         .files
         .iter()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
 
     assert!(
@@ -703,7 +703,7 @@ fn test_traversal_workspace_subdirectory_of_git_repo() {
     let file_names: Vec<String> = result
         .files
         .iter()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
 
     assert!(
@@ -796,7 +796,7 @@ fn test_traversal_multiple_independent_git_repos() {
     let file_names: Vec<String> = result
         .files
         .iter()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
 
     assert!(
@@ -859,7 +859,7 @@ fn test_traversal_git_directory_always_traversed() {
     let file_names: Vec<String> = result
         .files
         .iter()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
 
     assert!(
@@ -900,7 +900,7 @@ fn test_traversal_exclude_patterns() {
     let file_names: Vec<String> = result
         .files
         .iter()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
 
     assert!(
