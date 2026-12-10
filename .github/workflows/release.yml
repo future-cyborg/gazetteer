@@ -1,0 +1,92 @@
+# Release: publish gazetteer-core and gazetteer-cli to crates.io on a version tag (v*).
+#
+# BOOTSTRAP NOTE — read before changing auth:
+# This version authenticates with a stored `CARGO_REGISTRY_TOKEN` repository secret.
+# crates.io's Trusted Publishing (OIDC) cannot be configured for a crate that has never
+# been published, so the first release has to use a token. After the first successful
+# release, a human should configure Trusted Publishing on crates.io for BOTH crates
+# (gazetteer-core and gazetteer-cli), pointing at this workflow file (release.yml).
+# Then this workflow should be switched to `rust-lang/crates-io-auth-action` (with
+# `id-token: write` added to permissions) instead of the stored secret, and the
+# CARGO_REGISTRY_TOKEN secret can be removed.
+#
+# Publish order matters: gazetteer-cli depends on gazetteer-core from the registry, so
+# core must be indexed on crates.io before cli is published. The "Wait for gazetteer-core
+# on crates.io index" step enforces that.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish:
+    name: publish to crates.io
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Resolve version and check it matches the tag
+        id: version
+        run: |
+          set -euo pipefail
+          meta=$(cargo metadata --no-deps --locked --format-version 1)
+          core=$(jq -r '.packages[] | select(.name == "gazetteer-core") | .version' <<< "$meta")
+          cli=$(jq -r '.packages[] | select(.name == "gazetteer-cli") | .version' <<< "$meta")
+          if [[ -z "$core" || "$core" == "null" ]]; then
+            echo "::error::could not determine gazetteer-core version from cargo metadata" >&2
+            exit 1
+          fi
+          if [[ "$core" != "$cli" ]]; then
+            echo "::error::gazetteer-core ($core) and gazetteer-cli ($cli) versions differ" >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_NAME" != "v$core" ]]; then
+            echo "::error::tag '$GITHUB_REF_NAME' does not match workspace version 'v$core'" >&2
+            exit 1
+          fi
+          echo "version=$core" >> "$GITHUB_OUTPUT"
+          echo "Publishing version $core"
+
+      - name: Publish gazetteer-core
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish -p gazetteer-core --locked
+
+      - name: Wait for gazetteer-core on crates.io index
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # cargo publish returns before the registry index is updated. Poll the
+          # sparse index (the same source cargo resolves from) rather than the
+          # web API, which can lag behind the index.
+          # Sparse index path for a 14-character crate name: ga/ze/<name>.
+          index_url="https://index.crates.io/ga/ze/gazetteer-core"
+          attempts=60   # 60 x 5s = 5 minutes
+          for attempt in $(seq 1 "$attempts"); do
+            if curl -fsSL --max-time 10 \
+                -A "gazetteer-release-workflow (github actions)" "$index_url" \
+                | jq -e -s --arg v "$VERSION" 'any(.[]; .vers == $v)' > /dev/null; then
+              echo "gazetteer-core $VERSION is indexed (attempt $attempt/$attempts)."
+              exit 0
+            fi
+            echo "Attempt $attempt/$attempts: gazetteer-core $VERSION not indexed yet; retrying in 5s..."
+            sleep 5
+          done
+          echo "::error::timed out after $((attempts * 5))s waiting for gazetteer-core $VERSION to appear in the crates.io index" >&2
+          exit 1
+
+      - name: Publish gazetteer-cli
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish -p gazetteer-cli --locked
