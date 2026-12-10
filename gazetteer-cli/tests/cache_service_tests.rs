@@ -333,10 +333,13 @@ fn test_cache_status_cache_path_equals_workspace_dot_gazetteer_db() {
     })
     .expect("cache status should succeed");
 
-    let expected = format!("{}/.gazetteer.db", ws.trim_end_matches('/'));
+    let expected = std::path::Path::new(&ws)
+        .join(".gazetteer.db")
+        .to_string_lossy()
+        .to_string();
     assert_eq!(
         resp.cache_path, expected,
-        "cache_path must equal {{workspace}}/.gazetteer.db"
+        "cache_path must equal {{workspace}}/.gazetteer.db (OS-native separator)"
     );
 }
 
