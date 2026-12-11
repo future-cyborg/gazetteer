@@ -6,7 +6,7 @@
 use crate::cache;
 use crate::parser::registry::ParserRegistry;
 use crate::service::types::ErrorCode;
-use crate::traversal::{FileMetadata, traverse_workspace};
+use crate::traversal::{FileMetadata, SkipReason, traverse_workspace};
 use crate::types::{FileError, IndexConfig, IndexStats, ParseResult};
 use rusqlite::Connection;
 use std::path::Path;
@@ -21,6 +21,17 @@ use tracing::{debug, info, warn};
 /// lossily, one component at a time.
 pub(crate) fn relative_path_str(path: &std::path::Path, workspace: &std::path::Path) -> String {
     crate::paths::join_components(path.strip_prefix(workspace).unwrap_or(path))
+}
+
+/// Whether a traversal skip is an ignore-rule exclusion (gitignore, `.gazetteerignore`,
+/// or `exclude_patterns`). Such files are out of scope and never counted in
+/// `files_scanned` or `files_skipped`; every other skip reason is a file that was
+/// considered and rejected, and is counted.
+fn is_out_of_scope(reason: &SkipReason) -> bool {
+    matches!(
+        reason,
+        SkipReason::Gitignore | SkipReason::GazetteerIgnore | SkipReason::ExcludePattern
+    )
 }
 
 /// Default parse timeout: 30 seconds per file.
@@ -58,10 +69,16 @@ pub fn index_workspace(
         registry.get_parser_for_path(path).is_some()
     });
 
-    stats.files_scanned = traversal.files.len() as u64
-        + traversal.skipped.len() as u64
-        + traversal.errors.len() as u64;
-    stats.files_skipped = traversal.skipped.len() as u64 + traversal.errors.len() as u64;
+    // Files excluded by .gitignore, .gazetteerignore, or exclude_patterns were never in
+    // scope for indexing (the traversal's raw walk only enumerates them to attribute the
+    // reason), so they are not counted as scanned or skipped.
+    let counted_skips = traversal
+        .skipped
+        .iter()
+        .filter(|(_, reason)| !is_out_of_scope(reason))
+        .count() as u64;
+    stats.files_skipped = counted_skips + traversal.errors.len() as u64;
+    stats.files_scanned = traversal.files.len() as u64 + stats.files_skipped;
 
     // Traversal-level IO errors (e.g. permission denied) go directly into stats.errors.
     for (path, error) in &traversal.errors {

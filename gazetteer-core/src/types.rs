@@ -139,13 +139,17 @@ impl Default for IndexConfig {
 /// Statistics from an indexing run.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct IndexStats {
-    /// Files examined by traversal: eligible files, plus skipped files, plus traversal errors.
+    /// Files considered for indexing: eligible files, plus files skipped for a content or
+    /// config reason, plus traversal errors. Files excluded by `.gitignore`, `.gazetteerignore`,
+    /// or `exclude_patterns` are out of scope and not counted.
     pub files_scanned: u64,
     /// Files whose symbols are available after this run, whether freshly parsed or served from the cache.
     pub files_indexed: u64,
     /// Subset of `files_indexed` whose symbols were served from the cache.
     pub files_cached: u64,
-    /// Files not indexed: traversal skips and errors, plus files that could not be read or parsed.
+    /// Files considered but not indexed: content or config skips (e.g. too large, binary,
+    /// minified, no parser), traversal errors, and files that could not be read or parsed.
+    /// Files excluded by ignore rules or `exclude_patterns` are not counted.
     pub files_skipped: u64,
     /// Total symbols across all indexed files, cached and freshly parsed.
     pub total_symbols: u64,
