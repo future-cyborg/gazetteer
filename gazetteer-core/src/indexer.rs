@@ -54,7 +54,7 @@ pub fn index_workspace(
     let start = Instant::now();
     let mut stats = IndexStats::default();
 
-    let traversal = traverse_workspace(workspace_path, config, meta, |path| {
+    let traversal = traverse_workspace(workspace_path, config, meta, false, |path| {
         registry.get_parser_for_path(path).is_some()
     });
 

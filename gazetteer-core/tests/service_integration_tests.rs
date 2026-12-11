@@ -226,3 +226,30 @@ fn test_end_to_end_pipeline_produces_token_budget_respecting_map() {
         "symbols_included must be > 0 for Python workspace"
     );
 }
+
+/// A special file with a long line (e.g. a long paragraph in README.md) must still be
+/// listed in the generated map's special-files section, not dropped by the minified
+/// heuristic.
+#[test]
+fn test_generate_map_includes_special_file_with_long_line() {
+    let tmp = make_workspace();
+    let readme = format!("# Title\n{}\n", "x".repeat(501));
+    std::fs::write(tmp.path().join("README.md"), readme).unwrap();
+
+    let resp = service_generate_map(GenerateMapRequest {
+        workspace_path: workspace_path(&tmp),
+        context: RankingContext::default(),
+        exclude_patterns: vec![],
+        constraints: MapConstraints {
+            max_tokens: Some(4000),
+        },
+        options: Default::default(),
+    })
+    .expect("generate_map should succeed");
+
+    assert!(
+        resp.map.contains("README.md"),
+        "README.md with a long line must appear in the map; got:\n{}",
+        resp.map
+    );
+}

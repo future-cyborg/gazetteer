@@ -89,10 +89,17 @@ struct FileCollector<'a> {
 /// Traverse a workspace directory and return files eligible for indexing.
 ///
 /// Uses the `ignore` crate to respect `.gitignore` and `.gazetteerignore`.
+///
+/// When `exempt_special_files` is true, special files (see
+/// [`crate::mapgen::is_special_file`]) skip the minified-by-name, lock-file, and
+/// minified-by-long-lines filters, so they stay in the returned `files` list even
+/// when they look minified or are lock files. Real symbol indexing passes `false`;
+/// the map's in-scope enumeration passes `true`.
 pub fn traverse_workspace(
     workspace_path: &Path,
     config: &IndexConfig,
     meta: &dyn FileMetadata,
+    exempt_special_files: bool,
     has_parser: impl Fn(&Path) -> bool,
 ) -> TraversalResult {
     let mut files = Vec::new();
@@ -149,6 +156,7 @@ pub fn traverse_workspace(
                 &path,
                 config,
                 meta,
+                exempt_special_files,
                 &has_parser,
                 &mut collector,
                 workspace_path,
@@ -305,6 +313,7 @@ fn process_file(
     path: &Path,
     config: &IndexConfig,
     meta: &dyn FileMetadata,
+    exempt_special_files: bool,
     has_parser: &impl Fn(&Path) -> bool,
     collector: &mut FileCollector<'_>,
     workspace_root: &Path,
@@ -320,8 +329,17 @@ fn process_file(
 
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
 
+    // Opt-in (`exempt_special_files`): special files (README.md, Cargo.lock, ...) are
+    // exempt from the minified-by-name, lock-file, and minified-by-long-lines heuristics,
+    // so they stay in scope for the map's special-files section. Every other filter still
+    // applies to them. Real indexing never sets the flag, so its behavior is unchanged.
+    let exempt_from_heuristics = exempt_special_files && {
+        let relative = crate::indexer::relative_path_str(path, workspace_root);
+        crate::mapgen::is_special_file(&relative)
+    };
+
     // Filter 5: minified files (name pattern)
-    if is_minified_by_name(file_name) {
+    if !exempt_from_heuristics && is_minified_by_name(file_name) {
         warn!(path = %path.display(), "skipping minified file (name)");
         collector
             .skipped
@@ -330,7 +348,7 @@ fn process_file(
     }
 
     // Filter 6: lock files
-    if LOCK_FILES.contains(&file_name) {
+    if !exempt_from_heuristics && LOCK_FILES.contains(&file_name) {
         warn!(path = %path.display(), "skipping lock file");
         collector
             .skipped
@@ -374,7 +392,7 @@ fn process_file(
     }
 
     // Filter 5 (content check): minified by long lines
-    if has_long_lines(&content) {
+    if !exempt_from_heuristics && has_long_lines(&content) {
         warn!(path = %path.display(), "skipping minified file (long lines)");
         collector
             .skipped
