@@ -188,8 +188,19 @@ fn test_index_repository_file_patterns_filtering() {
 #[cfg(feature = "lang-python")]
 #[test]
 fn test_index_repository_exclude_patterns_filtering() {
+    // Control workspace: only the in-scope file. The service creates `.gazetteer.db`
+    // (plus WAL/SHM files) in the workspace, and those count as NoParser skips, so the
+    // control run gives the baseline stats for that unavoidable overhead.
+    let control = TempDir::new().unwrap();
+    fs::create_dir(control.path().join("src")).unwrap();
+    fs::write(
+        control.path().join("src").join("main.py"),
+        "def main():\n    pass\n",
+    )
+    .unwrap();
+
+    // Test workspace: the same in-scope file, plus an excluded vendor file.
     let tmp = TempDir::new().unwrap();
-    // Write files in two directories
     fs::create_dir(tmp.path().join("src")).unwrap();
     fs::create_dir(tmp.path().join("vendor")).unwrap();
     fs::write(
@@ -203,24 +214,35 @@ fn test_index_repository_exclude_patterns_filtering() {
     )
     .unwrap();
 
-    let req = IndexRepositoryRequest {
-        workspace_path: workspace_path(&tmp),
-        options: IndexOptions {
-            exclude_patterns: vec!["vendor/**".to_string()],
-            ..Default::default()
-        },
+    let options = || IndexOptions {
+        exclude_patterns: vec!["vendor/**".to_string()],
+        ..Default::default()
     };
-
-    let resp = service_index_repository(req).expect("index should succeed");
+    let control_resp = service_index_repository(IndexRepositoryRequest {
+        workspace_path: workspace_path(&control),
+        options: options(),
+    })
+    .expect("control index should succeed");
+    let resp = service_index_repository(IndexRepositoryRequest {
+        workspace_path: workspace_path(&tmp),
+        options: options(),
+    })
+    .expect("index should succeed");
     assert_eq!(resp.status, "completed");
-    // src/main.py should be indexed; vendor/dep.py should be excluded
+    // src/main.py should be indexed.
     assert!(
         resp.statistics.files_indexed >= 1,
         "src/main.py should be indexed"
     );
-    assert!(
-        resp.statistics.files_skipped >= 1,
-        "vendor/dep.py should be skipped due to exclude_patterns"
+    // vendor/dep.py is excluded before it is considered for indexing, so it must have
+    // no effect on the stats: they match the control workspace that lacks it.
+    assert_eq!(
+        resp.statistics.files_scanned, control_resp.statistics.files_scanned,
+        "excluded vendor/dep.py must not be counted in files_scanned"
+    );
+    assert_eq!(
+        resp.statistics.files_skipped, control_resp.statistics.files_skipped,
+        "excluded vendor/dep.py must not be counted in files_skipped"
     );
 }
 

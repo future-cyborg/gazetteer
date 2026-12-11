@@ -403,6 +403,75 @@ fn test_index_stats_invariant_scanned_equals_indexed_plus_skipped() {
     );
 }
 
+/// Files excluded by `.gitignore` or `exclude_patterns` are never considered for
+/// indexing, so they must not inflate `files_scanned` or `files_skipped`. A real
+/// skip (here: a too-large file) must still be counted.
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_index_stats_excluded_files_not_counted_as_scanned_or_skipped() {
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    std::fs::write(workspace.join(".gitignore"), "ignored/\n").unwrap();
+    std::fs::write(workspace.join("a.py"), "def a():\n    pass\n").unwrap();
+    std::fs::write(workspace.join("b.py"), "def b():\n    pass\n").unwrap();
+    // Real skip: larger than max_file_size_bytes below, so counted in files_skipped.
+    std::fs::write(
+        workspace.join("large.py"),
+        "def large():\n    pass\n# padding padding padding\n",
+    )
+    .unwrap();
+
+    // Gitignored subtree with many files: none of them may be counted.
+    std::fs::create_dir(workspace.join("ignored")).unwrap();
+    for i in 0..10 {
+        std::fs::write(
+            workspace.join("ignored").join(format!("gen_{i}.py")),
+            "def gen():\n    pass\n",
+        )
+        .unwrap();
+    }
+
+    // Excluded via exclude_patterns (no file on disk needed): must not be counted either.
+    std::fs::create_dir(workspace.join("vendor")).unwrap();
+    for i in 0..5 {
+        std::fs::write(
+            workspace.join("vendor").join(format!("dep_{i}.py")),
+            "def dep():\n    pass\n",
+        )
+        .unwrap();
+    }
+
+    let conn = cache::open_memory_cache().unwrap();
+    let config = IndexConfig {
+        max_file_size_bytes: 32,
+        exclude_patterns: vec!["vendor/**".to_string()],
+        ..IndexConfig::default()
+    };
+    let registry = ParserRegistry::new();
+    let meta = FakeFileMetadata::new();
+
+    let stats = indexer::index_workspace(workspace, &config, &conn, &registry, &meta, false);
+
+    assert_eq!(stats.files_indexed, 2, "a.py and b.py should be indexed");
+    // Counted skips: large.py (TooLarge) and .gitignore itself (no parser for a
+    // dotfile with no extension, a NoParser skip like any other unregistered file).
+    // The 10 gitignored files and 5 excluded files contribute nothing.
+    assert_eq!(
+        stats.files_skipped, 2,
+        "only real skips count (large.py, .gitignore), got: {stats:?}"
+    );
+    assert_eq!(
+        stats.files_scanned, 4,
+        "files_scanned = eligible files + counted skips, got: {stats:?}"
+    );
+    assert_eq!(
+        stats.files_scanned,
+        stats.files_indexed + stats.files_skipped,
+        "files_scanned must equal files_indexed + files_skipped: {stats:?}"
+    );
+}
+
 // ─── Non-tree-sitter languages: silently excluded, not indexed or errored ────
 
 #[test]
