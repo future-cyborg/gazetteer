@@ -23,7 +23,7 @@ serde_json = "1.0.157"
 clap = { version = "4.6.1", features = ["derive"] }
 
 # SQLite
-rusqlite = { version = "0.41.0", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 
 # File traversal
 ignore = "0.4.25"
