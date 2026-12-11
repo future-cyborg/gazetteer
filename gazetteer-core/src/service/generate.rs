@@ -64,8 +64,13 @@ pub fn service_generate_map(req: GenerateMapRequest) -> Result<GenerateMapRespon
     // Traverse workspace once to get all in-scope files (including non-indexed like README.md).
     // `index_config` already carries this request's exclude_patterns, so this set honors
     // exclude_patterns, .gazetteerignore, and .gitignore.
-    let traversal =
-        crate::traversal::traverse_workspace(&workspace, &index_config, &meta, |_| true);
+    let traversal = crate::traversal::traverse_workspace(
+        &workspace,
+        &index_config,
+        &meta,
+        true,
+        |_| true,
+    );
     let in_scope: HashSet<String> = traversal
         .files
         .iter()
