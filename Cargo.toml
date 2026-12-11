@@ -33,7 +33,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 
 # Tree-sitter core
-tree-sitter = "0.26.8"
+tree-sitter = "0.27.2"
 
 # Language grammars
 tree-sitter-python = "0.25.0"
