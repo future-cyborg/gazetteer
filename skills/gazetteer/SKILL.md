@@ -118,14 +118,14 @@ Response (`IndexRepositoryResponse`):
 {
   "status": "completed",
   "statistics": {
-    "files_scanned": 120, "files_indexed": 120, "files_cached": 112, "files_skipped": 2,
+    "files_scanned": 122, "files_indexed": 120, "files_cached": 112, "files_skipped": 2,
     "total_symbols": 940, "duration_ms": 210,
     "errors": [ { "file": "src/generated/big.rs", "error": "PARSE_TIMEOUT" } ]
   }
 }
 ```
 
-`files_indexed` includes cache hits, so `files_cached` is a subset of it (`files_indexed >= files_cached`). None of these counters include files with an unrecognized extension — those are filtered out before traversal, silently, by design (not counted as skipped).
+`files_scanned` equals `files_indexed + files_skipped`. `files_indexed` includes cache hits, so `files_cached` is a subset of it (`files_indexed >= files_cached`). `files_skipped` counts every file that was reached and rejected: too large, binary (non-UTF-8), minified, lock file, inside a submodule, no parser for its extension (`NoParser` — unrecognized extensions are counted here), outside `file_patterns`, unreadable, unparseable or timed out — plus traversal IO `errors`. Files excluded by `.gitignore`, `.gazetteerignore`, `exclude_patterns`, or gazetteer's own cache files are out of scope and counted in neither.
 
 ### `query`
 
@@ -190,8 +190,8 @@ Response: `{ "status": "ok", "scope": "file" }`
 
 - **Default budget is bigger than it looks.** If `context.active_files` is empty, the effective token budget is multiplied (×8 by default) since there's no file-proximity signal — a bare `generate` with the stock default produces roughly an 8k-token map. Set `constraints.max_tokens` explicitly when you don't have active files.
 - `context.active_files`/`mentioned_files` must be **workspace-relative** paths. Absolute paths are silently ignored for the ranking boost (no error) but still disable the budget multiplier above — you'll quietly get a small, generic map.
-- Unsupported/unrecognized file extensions are dropped by the traversal filter entirely and never reach a parser. The regex fallback only ever runs automatically when (a) a tree-sitter parse of a *recognized* extension fails, or (b) a workspace `language_overrides` entry explicitly maps an extension to an unregistered language name. A parse that times out (`PARSE_TIMEOUT`) is skipped, not retried with the fallback.
-- First run in a workspace writes `.gazetteer.db`, `.gazetteer.db-wal`, `.gazetteer.db-shm` into the repo root. Outside a git repo (or before they're gitignored) you'll see stderr WARN noise like "skipping binary file" for them on every run — expected; trust the exit code, not stderr.
+- Unsupported/unrecognized file extensions are rejected by the traversal filter (counted in `files_skipped` as `NoParser`) and never reach a parser. The regex fallback only ever runs automatically when (a) a tree-sitter parse of a *recognized* extension fails, or (b) a workspace `language_overrides` entry explicitly maps an extension to an unregistered language name. A parse that times out (`PARSE_TIMEOUT`) is skipped, not retried with the fallback.
+- First run in a workspace writes `.gazetteer.db`, `.gazetteer.db-wal`, `.gazetteer.db-shm` into the repo root. Gazetteer excludes them from indexing and stats automatically (via `exclude_patterns`), but keep `.gazetteer.db*` gitignored so they don't show up as untracked files.
 - Latency scales with file count: a cold index is roughly ~1s per 60 files (sequential parsing, 30s-per-file timeout cap); warm cache calls are tens of milliseconds. On a large repo, run `index` once up front with a generous tool timeout rather than waiting inside `generate`. Avoid concurrent `gazetteer` calls against the same workspace — they contend for the same SQLite file and don't speed anything up.
 - Before the first `generate`/`index` call in a workspace, a cheap `cache status` tells you if the symbol table is empty (first-ever run) or small relative to the repo — if so, mention to the user that indexing may take a bit before calling `index`/`generate`, so a longer-than-usual tool call doesn't read as the agent being stuck. Don't make this check a habit on every call — only when you have reason to think the cache is cold (first task in a workspace, or just after `cache clear scope: "all"`).
 - "Special" files (README, LICENSE, package manifests, CI config, …) are included ahead of the ranked cutoff when present, but this isn't a completeness guarantee — they still consume budget, render as bare filenames, and nested ones (e.g. `tests/fixtures/README.md`) count too.
