@@ -2,7 +2,7 @@
 use crate::cache;
 use crate::graph::{
     build_graph, compute_symbols_fingerprint, files_list_fingerprint, graph_edges_fingerprint,
-    rankings_fingerprint,
+    rankings_fingerprint, symbol_sources_fingerprint,
 };
 use crate::indexer::{index_workspace, relative_path_str};
 use crate::mapgen::{CachedMap, MapRequest, generate_map};
@@ -88,6 +88,8 @@ pub fn service_generate_map(req: GenerateMapRequest) -> Result<GenerateMapRespon
         .collect();
     // The stored graph is only valid for the full cache; see `build_or_load_graph`.
     let cache_is_full_scope = symbol_cache.len() == total_cached;
+    // The map embeds raw source lines, which the rankings and graph fingerprints do not cover.
+    let content_fp = symbol_sources_fingerprint(&symbol_cache);
 
     let all_files: Vec<String> = {
         let mut v: Vec<String> = in_scope.into_iter().collect();
@@ -137,6 +139,7 @@ pub fn service_generate_map(req: GenerateMapRequest) -> Result<GenerateMapRespon
             symbol_cache: &symbol_cache,
             all_files: &all_files,
             file_contents: &file_contents,
+            content_fp: &content_fp,
             options,
             max_tokens,
             no_active_files_multiplier: global_config.multiplier_when_no_active_files,
@@ -233,9 +236,9 @@ pub fn service_generate_map(req: GenerateMapRequest) -> Result<GenerateMapRespon
 /// Build the workspace dependency graph, using the cache when the symbol fingerprint matches.
 ///
 /// `cache_is_full_scope` is false when this request's view omits some cached files.
-/// The fingerprint covers reference symbols only, so a graph built from the full cache can
-/// match a scoped view's fingerprint while still holding edges to/from the omitted files.
-/// In that case the stored graph is neither read nor overwritten.
+/// The fingerprint covers references and the definitions of referenced names only, so a graph
+/// built from the full cache can match a scoped view's fingerprint while still holding edges
+/// to/from the omitted files. In that case the stored graph is neither read nor overwritten.
 fn build_or_load_graph(
     conn: &Connection,
     workspace_path: &str,
@@ -306,6 +309,8 @@ struct MapGenParams<'a> {
     symbol_cache: &'a HashMap<String, crate::types::CachedSymbols>,
     all_files: &'a [String],
     file_contents: &'a HashMap<String, String>,
+    /// Fingerprint of the source files (see `symbol_sources_fingerprint`).
+    content_fp: &'a str,
     options: MapOptions,
     max_tokens: u32,
     no_active_files_multiplier: u32,
@@ -322,12 +327,21 @@ fn generate_or_load_map(p: MapGenParams<'_>) -> crate::mapgen::OutputMap {
         symbol_cache,
         all_files,
         file_contents,
+        content_fp,
         options,
         max_tokens,
         no_active_files_multiplier,
     } = p;
     let ranking_fp = rankings_fingerprint(&rankings.rankings);
     let files_fp = files_list_fingerprint(all_files);
+    // One key for both lookup and store. The rendered map depends on source content as well
+    // as on its file set or rankings, so the content fingerprint is always part of the key.
+    let files_mode = options.refresh == RefreshMode::Files;
+    let map_fp = if files_mode {
+        format!("{files_fp}|{content_fp}")
+    } else {
+        format!("{ranking_fp}|{content_fp}")
+    };
 
     // Check map cache (skip for Always mode)
     let cached_map = match options.refresh {
@@ -336,7 +350,7 @@ fn generate_or_load_map(p: MapGenParams<'_>) -> crate::mapgen::OutputMap {
             conn,
             &cache::MapCacheKey {
                 workspace_path,
-                ranking_fingerprint: &files_fp,
+                ranking_fingerprint: &map_fp,
                 active_files: &[],
                 mentioned_files: &context.mentioned_files,
                 mentioned_identifiers: &context.mentioned_identifiers,
@@ -351,7 +365,7 @@ fn generate_or_load_map(p: MapGenParams<'_>) -> crate::mapgen::OutputMap {
             conn,
             &cache::MapCacheKey {
                 workspace_path,
-                ranking_fingerprint: &ranking_fp,
+                ranking_fingerprint: &map_fp,
                 active_files: &context.active_files,
                 mentioned_files: &context.mentioned_files,
                 mentioned_identifiers: &context.mentioned_identifiers,
@@ -395,30 +409,20 @@ fn generate_or_load_map(p: MapGenParams<'_>) -> crate::mapgen::OutputMap {
     };
     let out = generate_map(&map_req);
 
-    // Store in map cache — use files_fp and empty context for Files mode
-    let (cache_fp, cache_af, cache_mf, cache_mi) = if options.refresh == RefreshMode::Files {
-        (
-            files_fp,
-            vec![],
-            context.mentioned_files.clone(),
-            context.mentioned_identifiers.clone(),
-        )
+    // Store in map cache — Files mode stores an empty active-file context.
+    let cache_af = if files_mode {
+        vec![]
     } else {
-        (
-            ranking_fp,
-            context.active_files.clone(),
-            context.mentioned_files.clone(),
-            context.mentioned_identifiers.clone(),
-        )
+        context.active_files.clone()
     };
     let _ = cache::put_cached_map(
         conn,
         workspace_path,
         &CachedMap {
-            ranking_fingerprint: cache_fp,
+            ranking_fingerprint: map_fp,
             active_files: cache_af,
-            mentioned_files: cache_mf,
-            mentioned_identifiers: cache_mi,
+            mentioned_files: context.mentioned_files.clone(),
+            mentioned_identifiers: context.mentioned_identifiers.clone(),
             max_tokens,
             map: out.map.clone(),
             generated_at: crate::cache::now_secs(),

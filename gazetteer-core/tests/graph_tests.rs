@@ -1,6 +1,8 @@
 /// Workspace graph construction and caching tests.
 use gazetteer_core::cache;
-use gazetteer_core::graph::{GraphEdge, build_graph};
+use gazetteer_core::graph::{
+    GraphEdge, build_graph, compute_symbols_fingerprint, symbol_sources_fingerprint,
+};
 use gazetteer_core::types::{CachedSymbols, Symbol, SymbolKind};
 use std::collections::HashMap;
 
@@ -518,4 +520,124 @@ fn test_graph_fingerprint_stable_when_reference_moves_lines() {
         .find(|e| e.from == "main.py" && e.to == "utils.py")
         .unwrap();
     assert_eq!(e1.reference_count, e2.reference_count);
+}
+
+// ─── Definition-name fingerprint coverage ─────────────────────────────────────
+
+#[test]
+fn test_graph_fingerprint_changes_when_referenced_definition_is_renamed() {
+    // utils.py defines `foo`, which main.py references. Renaming the definition changes
+    // which edges exist even though no reference changed.
+    let cache_v1: HashMap<String, CachedSymbols> = [
+        make_cache_entry("main.py", &[], &[("foo", 1)]),
+        make_cache_entry("utils.py", &[("foo", 1)], &[]),
+    ]
+    .into_iter()
+    .collect();
+    let cache_v2: HashMap<String, CachedSymbols> = [
+        make_cache_entry("main.py", &[], &[("foo", 1)]),
+        make_cache_entry("utils.py", &[("renamed", 1)], &[]),
+    ]
+    .into_iter()
+    .collect();
+
+    assert_ne!(
+        compute_symbols_fingerprint(&cache_v1),
+        compute_symbols_fingerprint(&cache_v2),
+        "renaming a definition of a referenced name must change the graph fingerprint"
+    );
+}
+
+#[test]
+fn test_graph_fingerprint_changes_when_new_file_defines_referenced_name() {
+    // The new file has zero references, so only its definition can change the fingerprint.
+    let cache_v1: HashMap<String, CachedSymbols> = [
+        make_cache_entry("main.py", &[], &[("foo", 1)]),
+        make_cache_entry("utils.py", &[("foo", 1)], &[]),
+    ]
+    .into_iter()
+    .collect();
+    let mut cache_v2 = cache_v1.clone();
+    cache_v2.insert(
+        "extra.py".to_string(),
+        make_cache_entry("extra.py", &[("foo", 1)], &[]).1,
+    );
+
+    assert_ne!(
+        compute_symbols_fingerprint(&cache_v1),
+        compute_symbols_fingerprint(&cache_v2),
+        "a new file defining a referenced name must change the graph fingerprint"
+    );
+}
+
+#[test]
+fn test_graph_fingerprint_stable_when_referenced_definition_moves_lines() {
+    // Line numbers never create or remove edges, so a moved definition must not
+    // invalidate the graph cache.
+    let cache_v1: HashMap<String, CachedSymbols> = [
+        make_cache_entry("main.py", &[], &[("foo", 1)]),
+        make_cache_entry("utils.py", &[("foo", 1)], &[]),
+    ]
+    .into_iter()
+    .collect();
+    let cache_v2: HashMap<String, CachedSymbols> = [
+        make_cache_entry("main.py", &[], &[("foo", 1)]),
+        make_cache_entry("utils.py", &[("foo", 40)], &[]),
+    ]
+    .into_iter()
+    .collect();
+
+    assert_eq!(
+        compute_symbols_fingerprint(&cache_v1),
+        compute_symbols_fingerprint(&cache_v2),
+        "moving a definition's line must not change the graph fingerprint"
+    );
+}
+
+// ─── Source fingerprint (map cache key) ───────────────────────────────────────
+
+fn cache_with_mtimes(entries: &[(&str, i64)]) -> HashMap<String, CachedSymbols> {
+    entries
+        .iter()
+        .map(|(file, mtime)| {
+            (
+                file.to_string(),
+                CachedSymbols {
+                    mtime: *mtime,
+                    indexed_at: 1000,
+                    symbols: vec![],
+                },
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn test_symbol_sources_fingerprint_stable_on_same_input() {
+    let cache = cache_with_mtimes(&[("a.py", 1000), ("b.py", 2000)]);
+    assert_eq!(
+        symbol_sources_fingerprint(&cache),
+        symbol_sources_fingerprint(&cache.clone()),
+    );
+}
+
+#[test]
+fn test_symbol_sources_fingerprint_changes_when_mtime_changes() {
+    let v1 = cache_with_mtimes(&[("a.py", 1000), ("b.py", 2000)]);
+    let v2 = cache_with_mtimes(&[("a.py", 1000), ("b.py", 2001)]);
+    assert_ne!(
+        symbol_sources_fingerprint(&v1),
+        symbol_sources_fingerprint(&v2),
+        "an mtime change must change the source fingerprint"
+    );
+}
+
+#[test]
+fn test_symbol_sources_fingerprint_changes_when_file_added() {
+    let v1 = cache_with_mtimes(&[("a.py", 1000)]);
+    let v2 = cache_with_mtimes(&[("a.py", 1000), ("b.py", 1000)]);
+    assert_ne!(
+        symbol_sources_fingerprint(&v1),
+        symbol_sources_fingerprint(&v2),
+    );
 }
