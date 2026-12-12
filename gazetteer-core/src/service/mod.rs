@@ -14,7 +14,7 @@ use crate::traversal::RealFileMetadata;
 use crate::types::IndexConfig;
 use rusqlite::Connection;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Component, Path};
 
 pub mod cache_ops;
 pub mod generate;
@@ -121,10 +121,85 @@ pub(super) fn workspace_setup_with_config(
     index_config
         .exclude_patterns
         .extend(ws_config.exclude_patterns.clone());
+    // Gazetteer's own cache is not source: exclude it like any user exclude so it is out of
+    // scope (not walked, not counted in files_scanned/files_skipped) for index and generate.
+    index_config
+        .exclude_patterns
+        .extend(cache_exclude_patterns(workspace, &global_config.cache_directory));
     index_config.index_submodules = global_config.index_submodules;
     index_config.max_file_size_bytes = global_config.max_file_size_bytes;
     index_config.parse_timeout_ms = u64::from(global_config.parser_timeout_seconds) * 1000;
     let mut registry = ParserRegistry::new();
     registry.apply_language_overrides(&ws_config.language_overrides);
     (ws_config, index_config, registry, RealFileMetadata)
+}
+
+/// `exclude_patterns` for the SQLite cache (`cache_directory`) and its `-wal`/`-shm`
+/// siblings, when the cache lives inside the workspace.
+///
+/// Patterns are anchored to the workspace root with a leading `/`, so a same-named file in
+/// a subdirectory is not excluded. An absolute `cache_directory` outside the workspace is
+/// never walked, so it gets no pattern.
+fn cache_exclude_patterns(workspace: &Path, cache_directory: &str) -> Vec<String> {
+    let cache_path = Path::new(cache_directory);
+    let relative = if cache_path.is_absolute() {
+        match cache_path.strip_prefix(workspace) {
+            Ok(rel) => rel,
+            Err(_) => return Vec::new(),
+        }
+    } else {
+        cache_path
+    };
+    // Only plain components inside the workspace; `..` or a root would escape it.
+    if relative
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return Vec::new();
+    }
+    let rel = crate::paths::join_components(relative);
+    if rel.is_empty() {
+        return Vec::new();
+    }
+    vec![format!("/{rel}"), format!("/{rel}-wal"), format!("/{rel}-shm")]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cache_exclude_patterns;
+    use std::path::Path;
+
+    fn expect(cache: &str) -> Vec<String> {
+        vec![format!("/{cache}"), format!("/{cache}-wal"), format!("/{cache}-shm")]
+    }
+
+    #[test]
+    fn test_default_cache_is_anchored_at_root() {
+        let ws = Path::new("/ws");
+        assert_eq!(cache_exclude_patterns(ws, ".gazetteer.db"), expect(".gazetteer.db"));
+    }
+
+    #[test]
+    fn test_relative_cache_in_subdirectory_keeps_its_path() {
+        let ws = Path::new("/ws");
+        assert_eq!(cache_exclude_patterns(ws, "state/cache.db"), expect("state/cache.db"));
+        assert_eq!(cache_exclude_patterns(ws, "./cache.db"), expect("cache.db"));
+    }
+
+    #[test]
+    fn test_absolute_cache_inside_workspace_becomes_relative() {
+        let ws = Path::new("/ws");
+        assert_eq!(
+            cache_exclude_patterns(ws, "/ws/.gazetteer.db"),
+            expect(".gazetteer.db")
+        );
+    }
+
+    #[test]
+    fn test_cache_outside_workspace_gets_no_pattern() {
+        let ws = Path::new("/ws");
+        assert!(cache_exclude_patterns(ws, "/elsewhere/cache.db").is_empty());
+        assert!(cache_exclude_patterns(ws, "../cache.db").is_empty());
+        assert!(cache_exclude_patterns(ws, "").is_empty());
+    }
 }

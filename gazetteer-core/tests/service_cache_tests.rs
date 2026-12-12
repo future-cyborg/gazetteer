@@ -210,3 +210,59 @@ fn test_cache_status_size_bytes_nonzero_after_indexing() {
         "size_bytes should be > 0 after indexing"
     );
 }
+
+/// Gazetteer's own cache files (`.gazetteer.db` and its `-wal`/`-shm` siblings) live at
+/// the workspace root. They are not source, so they must be out of scope: neither walked
+/// nor counted in `files_scanned` or `files_skipped` (they would otherwise be NoParser skips).
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_index_stats_do_not_count_own_cache_files() {
+    let tmp = make_workspace();
+    // First run creates the real .gazetteer.db at the workspace root.
+    index_workspace(&tmp);
+    // Siblings SQLite creates while the cache is open.
+    std::fs::write(tmp.path().join(".gazetteer.db-wal"), b"").unwrap();
+    std::fs::write(tmp.path().join(".gazetteer.db-shm"), b"").unwrap();
+    assert!(tmp.path().join(".gazetteer.db").exists());
+
+    let resp = service_index_repository(IndexRepositoryRequest {
+        workspace_path: workspace_path(&tmp),
+        options: Default::default(),
+    })
+    .expect("index should succeed");
+    let stats = resp.statistics;
+
+    assert_eq!(stats.files_indexed, 2, "main.py and utils.py: {stats:?}");
+    assert_eq!(
+        stats.files_skipped, 0,
+        "cache files must not be counted as skipped: {stats:?}"
+    );
+    assert_eq!(
+        stats.files_scanned, 2,
+        "cache files must not be counted as scanned: {stats:?}"
+    );
+}
+
+/// The cache exclusion is anchored to the workspace root. A same-named file in a
+/// subdirectory is an ordinary file and must still be counted as a NoParser skip.
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_index_cache_exclusion_is_anchored_to_workspace_root() {
+    let tmp = make_workspace();
+    index_workspace(&tmp);
+    std::fs::create_dir(tmp.path().join("sub")).unwrap();
+    std::fs::write(tmp.path().join("sub").join(".gazetteer.db"), b"not a cache").unwrap();
+
+    let resp = service_index_repository(IndexRepositoryRequest {
+        workspace_path: workspace_path(&tmp),
+        options: Default::default(),
+    })
+    .expect("index should succeed");
+    let stats = resp.statistics;
+
+    assert_eq!(
+        stats.files_skipped, 1,
+        "sub/.gazetteer.db is a regular unparsed file and must be counted: {stats:?}"
+    );
+    assert_eq!(stats.files_scanned, stats.files_indexed + stats.files_skipped);
+}
