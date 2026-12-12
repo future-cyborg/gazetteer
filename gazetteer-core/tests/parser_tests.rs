@@ -1307,12 +1307,10 @@ fn test_tree_sitter_parser_id_stable_and_sensitive_to_query() {
 
     let base = TreeSitterParser::new("python", vec!["py"], lang.clone(), tags);
     let same = TreeSitterParser::new("python", vec!["py"], lang.clone(), tags);
-    let edited = TreeSitterParser::new(
-        "python",
-        vec!["py"],
-        lang,
-        &format!("{tags}\n; revision marker"),
-    );
+    // The constructor takes `&'static str`, so the edited query text is leaked (test-only).
+    let edited_tags: &'static str =
+        Box::leak(format!("{tags}\n; revision marker").into_boxed_str());
+    let edited = TreeSitterParser::new("python", vec!["py"], lang, edited_tags);
 
     assert!(base.parser_id().starts_with("tree-sitter:python:"));
     assert_eq!(base.parser_id(), same.parser_id());
@@ -1387,8 +1385,8 @@ fn test_treesitter_parse_cancellable_matches_parse_when_not_cancelled() {
     assert_eq!(actual.symbols, expected.symbols);
 }
 
-/// Repeated parses on one parser instance (which reuses the query compiled at
-/// construction) must produce identical symbols.
+/// Repeated parses on one parser instance (which reuses the query compiled on
+/// first use) must produce identical symbols.
 #[test]
 #[cfg(feature = "lang-python")]
 fn test_treesitter_repeated_parse_on_same_instance_is_identical() {
