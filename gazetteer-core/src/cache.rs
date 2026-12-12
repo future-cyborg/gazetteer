@@ -4,7 +4,8 @@
 //! its upstream input changes, detected via SHA-256 fingerprints:
 //!
 //! 1. **Symbols** — per-file parsed symbols, invalidated when the file's mtime changes.
-//! 2. **Graph** — workspace dependency graph, invalidated when reference-kind symbols change.
+//! 2. **Graph** — workspace dependency graph, invalidated when reference-kind symbols change,
+//!    or when the definitions that a reference resolves to change.
 //! 3. **Rankings** — PageRank scores, invalidated when the graph or request context changes.
 //! 4. **Maps** — generated output maps, invalidated when rankings or context change.
 //!
@@ -534,7 +535,9 @@ struct CachedMapBlob {
 pub struct MapCacheKey<'a> {
     /// Workspace path the map is cached under.
     pub workspace_path: &'a str,
-    /// Fingerprint of the rankings the map was built from. In `Files` refresh mode, the workspace file-list fingerprint is used instead.
+    /// Combined fingerprint of the rankings (or, in `Files` refresh mode, the workspace
+    /// file-list) and the source content (see `symbol_sources_fingerprint`) the map was
+    /// built from.
     pub ranking_fingerprint: &'a str,
     /// Active files from the request context. Empty for `Files` refresh mode lookups.
     pub active_files: &'a [String],

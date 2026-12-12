@@ -1,20 +1,24 @@
 //! Dependency graph construction and fingerprinting.
 //!
 //! Builds a directed graph where nodes are file paths and edges go from the
-//! referencing file to the defining file. Only reference-kind symbols create edges;
-//! definition-only changes do not invalidate the graph.
+//! referencing file to the defining file. Reference-kind symbols create edges, and
+//! definitions resolve which file an edge points to. A definition change only matters
+//! to the graph when it changes which file defines a name that some file references.
 //!
 //! SHA-256 fingerprints are used at each pipeline stage to detect when downstream
 //! caches need to be invalidated:
 //!
-//! - [`compute_symbols_fingerprint`] — detects when the graph needs rebuilding.
+//! - [`compute_symbols_fingerprint`] — detects when the graph needs rebuilding: reference
+//!   counts, plus definition names/counts for names that are referenced somewhere.
 //! - [`graph_edges_fingerprint`] — detects when rankings need recomputing.
-//! - [`rankings_fingerprint`] — detects when the map needs regenerating.
+//! - [`rankings_fingerprint`] — part of the map cache key (with the content fingerprint).
+//! - [`symbol_sources_fingerprint`] — part of the map cache key: detects when a
+//!   source file changed, since the rendered map embeds raw source lines.
 //! - [`files_list_fingerprint`] — used for the `files` refresh mode.
 use crate::types::{CachedSymbols, SymbolKind};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Finalize a SHA-256 hasher and return the hex-encoded digest.
 fn finalize_hex(hasher: sha2::Sha256) -> String {
@@ -45,7 +49,8 @@ pub struct GraphEdge {
 /// The built dependency graph for a workspace.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspaceGraph {
-    /// SHA-256 fingerprint of all reference-kind symbols across all files.
+    /// SHA-256 fingerprint of the reference symbols and the referenced-name definitions
+    /// across all files (see [`compute_symbols_fingerprint`]).
     /// Used to detect when the graph needs to be rebuilt.
     pub symbols_fingerprint: String,
     /// All directed edges in the graph.
@@ -54,46 +59,89 @@ pub struct WorkspaceGraph {
     pub built_at: i64,
 }
 
-/// Compute a fingerprint of all reference-kind symbols across all files.
+/// Compute a fingerprint of the symbols that determine the graph's edges.
 /// Used to detect when the graph needs to be rebuilt.
-/// Only references are included — pure definition changes do not invalidate the graph.
 ///
-/// The fingerprint captures both the set of (file, name) pairs AND the count of
-/// each pair, so that changes to reference_count (e.g. calling `foo` more times)
-/// correctly invalidate the graph cache.
+/// Two sections are hashed, each prefixed by its entry count so they cannot run together:
+///
+/// 1. Reference symbols as `(file, name, count)`. This captures the set of referencing
+///    files and each `reference_count`, so calling `foo` more times invalidates the graph.
+/// 2. Definition symbols as `(file, name, count)`, restricted to names that appear as a
+///    reference in any file. `build_graph` resolves each reference to the files that define
+///    its name, so renaming such a definition, adding a new defining file, or removing one
+///    changes the edges even when no reference changes. Definitions of names nobody
+///    references never create an edge, so they are excluded.
+///
+/// Line numbers are excluded from both sections. Moving a reference or definition to a
+/// different line does not change any edge, so it must not invalidate the graph cache.
+/// Body-only edits that leave these names unchanged are therefore cache hits.
 pub fn compute_symbols_fingerprint(symbol_cache: &HashMap<String, CachedSymbols>) -> String {
-    // Hash (file, name, count) — not line numbers. Moving a reference to a different
-    // line does not add or remove an edge, so it must not invalidate the graph cache.
-    // Invalidated only when symbol references change … i.e. when
-    // edges are added or removed (or their reference_count changes)".
     let mut ref_entries: Vec<(&str, &str)> = Vec::new();
+    let mut def_entries: Vec<(&str, &str)> = Vec::new();
     for (file, cached) in symbol_cache {
         for sym in &cached.symbols {
-            if sym.kind == SymbolKind::Reference {
-                ref_entries.push((file.as_str(), sym.name.as_str()));
+            match sym.kind {
+                SymbolKind::Reference => ref_entries.push((file.as_str(), sym.name.as_str())),
+                SymbolKind::Definition => def_entries.push((file.as_str(), sym.name.as_str())),
             }
         }
     }
-    ref_entries.sort_unstable();
 
-    // Count occurrences of each (file, name) pair so that reference_count changes
-    // are captured in the fingerprint.
-    let mut counted: Vec<(&str, &str, usize)> = Vec::new();
-    let mut i = 0;
-    while i < ref_entries.len() {
-        let mut j = i + 1;
-        while j < ref_entries.len() && ref_entries[j] == ref_entries[i] {
-            j += 1;
-        }
-        counted.push((ref_entries[i].0, ref_entries[i].1, j - i));
-        i = j;
-    }
+    let referenced_names: HashSet<&str> = ref_entries.iter().map(|&(_, name)| name).collect();
+    def_entries.retain(|&(_, name)| referenced_names.contains(name));
+
+    let refs = count_runs(ref_entries);
+    let defs = count_runs(def_entries);
 
     let mut hasher = Sha256::new();
-    for (file, name, count) in &counted {
+    hash_field(&mut hasher, &(refs.len() as u64).to_le_bytes());
+    for (file, name, count) in &refs {
         hash_field(&mut hasher, file.as_bytes());
         hash_field(&mut hasher, name.as_bytes());
         hash_field(&mut hasher, &count.to_le_bytes());
+    }
+    hash_field(&mut hasher, &(defs.len() as u64).to_le_bytes());
+    for (file, name, count) in &defs {
+        hash_field(&mut hasher, file.as_bytes());
+        hash_field(&mut hasher, name.as_bytes());
+        hash_field(&mut hasher, &count.to_le_bytes());
+    }
+    finalize_hex(hasher)
+}
+
+/// Sort `(file, name)` pairs and collapse duplicates into `(file, name, occurrences)`.
+fn count_runs<'a>(mut entries: Vec<(&'a str, &'a str)>) -> Vec<(&'a str, &'a str, usize)> {
+    entries.sort_unstable();
+    let mut counted: Vec<(&str, &str, usize)> = Vec::new();
+    let mut i = 0;
+    while i < entries.len() {
+        let mut j = i + 1;
+        while j < entries.len() && entries[j] == entries[i] {
+            j += 1;
+        }
+        counted.push((entries[i].0, entries[i].1, j - i));
+        i = j;
+    }
+    counted
+}
+
+/// Compute a fingerprint of the source files behind a symbol cache, from each file's path
+/// and mtime.
+///
+/// Used in the map cache key. The rendered map embeds raw source lines, which can change
+/// without any change to rankings, names, or line-independent graph inputs. This is
+/// deliberately mtime-based: it reads no file contents and reuses the mtime already held
+/// in the symbol cache.
+pub fn symbol_sources_fingerprint(symbol_cache: &HashMap<String, CachedSymbols>) -> String {
+    let mut entries: Vec<(&str, i64)> = symbol_cache
+        .iter()
+        .map(|(file, cached)| (file.as_str(), cached.mtime))
+        .collect();
+    entries.sort_unstable();
+    let mut hasher = Sha256::new();
+    for (file, mtime) in &entries {
+        hash_field(&mut hasher, file.as_bytes());
+        hash_field(&mut hasher, &mtime.to_le_bytes());
     }
     finalize_hex(hasher)
 }
@@ -104,9 +152,10 @@ pub fn compute_symbols_fingerprint(symbol_cache: &HashMap<String, CachedSymbols>
 /// Only reference-kind symbols are used to build edges; definition-kind symbols
 /// are used to resolve which file owns a given name.
 ///
-/// The `symbols_fingerprint` is computed from reference-kind symbols only, so
-/// pure definition changes (adding a new function without new references) do not
-/// invalidate the graph.
+/// The `symbols_fingerprint` covers references plus the definitions of referenced names
+/// (see [`compute_symbols_fingerprint`]). Adding a definition nobody references does not
+/// invalidate the graph; adding, removing, or renaming a definition that a reference resolves
+/// to does.
 pub fn build_graph(symbol_cache: &HashMap<String, CachedSymbols>) -> WorkspaceGraph {
     // Step 1: Build a map from symbol name → set of files that define it.
     let mut definitions: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -121,7 +170,7 @@ pub fn build_graph(symbol_cache: &HashMap<String, CachedSymbols>) -> WorkspaceGr
         }
     }
 
-    // Step 2: Compute fingerprint from reference-kind symbols only.
+    // Step 2: Compute the fingerprint of the symbols that determine the edges.
     let fingerprint = compute_symbols_fingerprint(symbol_cache);
 
     // Step 3: Build edges.

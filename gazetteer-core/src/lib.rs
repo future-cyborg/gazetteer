@@ -13,7 +13,8 @@
 //!
 //! 1. [`indexer`] traverses the workspace ([`traversal`]) and extracts symbols
 //!    with a [`parser`], caching them per file in [`cache`].
-//! 2. [`graph`] builds a dependency graph from reference symbols.
+//! 2. [`graph`] builds a dependency graph from reference symbols and the definitions
+//!    they resolve to.
 //! 3. [`ranking`] runs PageRank over that graph, biased by the request's
 //!    [`ranking::RankingContext`].
 //! 4. [`mapgen`] renders the highest-ranked symbols into a map that fits a
