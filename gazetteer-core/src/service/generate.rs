@@ -4,9 +4,10 @@ use crate::graph::{
     build_graph, compute_symbols_fingerprint, files_list_fingerprint, graph_edges_fingerprint,
     rankings_fingerprint, symbol_sources_fingerprint,
 };
-use crate::indexer::{index_workspace, relative_path_str};
+use crate::indexer::{index_traversal, relative_path_str};
 use crate::mapgen::{CachedMap, MapRequest, generate_map};
 use crate::ranking::{compute_rankings_with_symbols, compute_symbol_rankings_with_context};
+use crate::traversal::traverse_workspace_with_map_scope;
 use rusqlite::Connection;
 use std::collections::{HashMap, HashSet};
 use tracing::info;
@@ -58,21 +59,34 @@ pub fn service_generate_map(req: GenerateMapRequest) -> Result<GenerateMapRespon
     // Only an explicit `force_reindex` option re-parses all files from scratch.
     let force = false;
 
-    // Index workspace (updates symbol cache)
-    let stats = index_workspace(&workspace, &index_config, &conn, &registry, &meta, force);
+    // Traverse workspace once. The indexing view feeds the symbol cache, and the map view
+    // gives all in-scope files (including non-indexed like README.md). `index_config` already
+    // carries this request's exclude_patterns, so both views honor exclude_patterns,
+    // .gazetteerignore, and .gitignore.
+    let traversal = traverse_workspace_with_map_scope(&workspace, &index_config, &meta, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
 
-    // Traverse workspace once to get all in-scope files (including non-indexed like README.md).
-    // `index_config` already carries this request's exclude_patterns, so this set honors
-    // exclude_patterns, .gazetteerignore, and .gitignore.
-    let traversal = crate::traversal::traverse_workspace(
+    // Index workspace (updates symbol cache)
+    let stats = index_traversal(
         &workspace,
+        &traversal.index,
         &index_config,
+        &conn,
+        &registry,
         &meta,
-        true,
-        |_| true,
+        force,
     );
+    info!(
+        files_indexed = stats.files_indexed,
+        files_cached = stats.files_cached,
+        files_skipped = stats.files_skipped,
+        total_symbols = stats.total_symbols,
+        "indexing complete"
+    );
+
     let in_scope: HashSet<String> = traversal
-        .files
+        .map_files
         .iter()
         .map(|f| relative_path_str(f, &workspace))
         .collect();
