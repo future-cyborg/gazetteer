@@ -247,6 +247,38 @@ fn test_indexer_indexes_fixture_files() {
 
 #[cfg(feature = "lang-python")]
 #[test]
+fn test_indexer_indexes_python_file_with_one_long_outlier_line() {
+    // Regression: a normal many-line Python file with one line over 500 chars must
+    // still be indexed end-to-end (not dropped as minified).
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let mut source = String::new();
+    for i in 0..20 {
+        source.push_str(&format!("def func_{i}(x):\n    return x + {i}\n"));
+    }
+    source.push_str(&format!("# {}\n", "x".repeat(600)));
+    std::fs::write(workspace.join("module.py"), &source).unwrap();
+
+    let conn = cache::open_memory_cache().unwrap();
+    let config = IndexConfig::default();
+    let registry = ParserRegistry::new();
+    let meta = FakeFileMetadata::new();
+
+    let stats = indexer::index_workspace(workspace, &config, &conn, &registry, &meta, false);
+
+    assert_eq!(
+        stats.files_indexed, 1,
+        "module.py with one long outlier line must be indexed, got stats: {stats:?}"
+    );
+    assert!(
+        stats.total_symbols > 0,
+        "module.py must yield symbols despite one long outlier line, got stats: {stats:?}"
+    );
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
 fn test_cache_stores_symbols_after_indexing() {
     let tmp = TempDir::new().unwrap();
     let workspace = tmp.path();
