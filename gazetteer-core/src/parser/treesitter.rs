@@ -3,6 +3,7 @@
 use super::Parser;
 use crate::types::{ParseResult, Symbol, SymbolKind};
 use std::ops::ControlFlow;
+use std::sync::OnceLock;
 use tracing::{debug, warn};
 use tree_sitter::{
     Language, ParseOptions, ParseState, Query, QueryCursor, QueryError, StreamingIterator,
@@ -14,9 +15,11 @@ pub struct TreeSitterParser {
     parser_id: String,
     extensions: Vec<String>,
     language: Language,
-    /// The tags query, compiled once at construction and reused for every parse.
+    /// The tags query text, compiled lazily on first use.
+    tags_query: &'static str,
+    /// The compiled tags query, filled on first parse and reused afterwards.
     /// A compile failure is kept here and reported on each parse.
-    query: Result<Query, QueryError>,
+    query: OnceLock<Result<Query, QueryError>>,
 }
 
 /// Build the parser identity used as part of the symbols cache key.
@@ -40,8 +43,9 @@ impl TreeSitterParser {
     /// Build a parser for one language.
     ///
     /// `language_name` and `extensions` identify it, `language` is the grammar, and
-    /// `tags_query` is the grammar crate's bundled `tags.scm`. The query is compiled once
-    /// here. A compile failure is reported on each parse instead of panicking.
+    /// `tags_query` is the grammar crate's bundled `tags.scm`. The query is compiled
+    /// lazily on the first parse and reused afterwards. A compile failure is reported
+    /// on each parse instead of panicking.
     ///
     /// The parser id hashes the language name, grammar ABI, node kind count, and the
     /// query text, so a grammar or query upgrade invalidates cached symbols.
@@ -49,16 +53,16 @@ impl TreeSitterParser {
         language_name: &str,
         extensions: impl IntoIterator<Item = impl Into<String>>,
         language: Language,
-        tags_query: &str,
+        tags_query: &'static str,
     ) -> Self {
         let parser_id = tree_sitter_parser_id(language_name, &language, tags_query);
-        let query = Query::new(&language, tags_query);
         Self {
             language_name: language_name.to_string(),
             parser_id,
             extensions: extensions.into_iter().map(Into::into).collect(),
             language,
-            query,
+            tags_query,
+            query: OnceLock::new(),
         }
     }
 }
@@ -112,7 +116,10 @@ impl Parser for TreeSitterParser {
             Some(ParseOptions::new().progress_callback(&mut progress)),
         )?;
 
-        let query = match &self.query {
+        let query = match self
+            .query
+            .get_or_init(|| Query::new(&self.language, self.tags_query))
+        {
             Ok(q) => q,
             Err(e) => {
                 warn!(file = file_path, error = %e, "failed to compile tags query");
