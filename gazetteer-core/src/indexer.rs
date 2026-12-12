@@ -6,7 +6,7 @@
 use crate::cache;
 use crate::parser::registry::ParserRegistry;
 use crate::service::types::ErrorCode;
-use crate::traversal::{FileMetadata, SkipReason, traverse_workspace};
+use crate::traversal::{FileMetadata, SkipReason, TraversalResult, traverse_workspace};
 use crate::types::{FileError, IndexConfig, IndexStats, ParseResult};
 use rusqlite::Connection;
 use std::path::Path;
@@ -63,11 +63,51 @@ pub fn index_workspace(
     force_reindex: bool,
 ) -> IndexStats {
     let start = Instant::now();
-    let mut stats = IndexStats::default();
 
     let traversal = traverse_workspace(workspace_path, config, meta, false, |path| {
         registry.get_parser_for_path(path).is_some()
     });
+    let mut stats = index_traversal(
+        workspace_path,
+        &traversal,
+        config,
+        conn,
+        registry,
+        meta,
+        force_reindex,
+    );
+
+    // Reported duration covers the traversal too.
+    stats.duration_ms = start.elapsed().as_millis() as u64;
+    info!(
+        files_indexed = stats.files_indexed,
+        files_cached = stats.files_cached,
+        files_skipped = stats.files_skipped,
+        total_symbols = stats.total_symbols,
+        duration_ms = stats.duration_ms,
+        "indexing complete"
+    );
+
+    stats
+}
+
+/// Index the files of an already-computed traversal: per-file cache lookup, parse, and
+/// cache write, plus the traversal-level counts and errors.
+///
+/// `traversal` must come from [`crate::traversal::traverse_workspace`] over the same
+/// `workspace_path` and `config`, with the registry's parser check. `config` is read only
+/// for `parse_timeout_ms`. The returned `duration_ms` is left at zero for the caller to fill
+/// in, since the caller decides what time to report.
+pub fn index_traversal(
+    workspace_path: &Path,
+    traversal: &TraversalResult,
+    config: &IndexConfig,
+    conn: &Connection,
+    registry: &ParserRegistry,
+    meta: &dyn FileMetadata,
+    force_reindex: bool,
+) -> IndexStats {
+    let mut stats = IndexStats::default();
 
     // Files excluded by .gitignore, .gazetteerignore, or exclude_patterns were never in
     // scope for indexing (the traversal only attributes the reason for direct children of
@@ -207,16 +247,6 @@ pub fn index_workspace(
         stats.files_indexed += 1;
         debug!(file = %rel_path, symbols = result.symbols.len(), "indexed file");
     }
-
-    stats.duration_ms = start.elapsed().as_millis() as u64;
-    info!(
-        files_indexed = stats.files_indexed,
-        files_cached = stats.files_cached,
-        files_skipped = stats.files_skipped,
-        total_symbols = stats.total_symbols,
-        duration_ms = stats.duration_ms,
-        "indexing complete"
-    );
 
     stats
 }

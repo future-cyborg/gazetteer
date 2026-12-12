@@ -751,3 +751,83 @@ fn test_cancelled_parse_is_recorded_as_parse_timeout_without_fallback() {
     assert_eq!(stats.errors.len(), 1, "exactly one error: {stats:?}");
     assert_eq!(stats.errors[0].error, "PARSE_TIMEOUT");
 }
+
+// ─── Indexing a caller-supplied traversal ───────────────────────────
+
+/// Assert two runs produced the same counts and per-file errors. `duration_ms` is wall-clock
+/// time and is not compared.
+#[cfg(feature = "lang-python")]
+fn assert_same_index_stats(
+    expected: &gazetteer_core::types::IndexStats,
+    actual: &gazetteer_core::types::IndexStats,
+) {
+    assert_eq!(actual.files_scanned, expected.files_scanned, "files_scanned");
+    assert_eq!(actual.files_indexed, expected.files_indexed, "files_indexed");
+    assert_eq!(actual.files_cached, expected.files_cached, "files_cached");
+    assert_eq!(actual.files_skipped, expected.files_skipped, "files_skipped");
+    assert_eq!(actual.total_symbols, expected.total_symbols, "total_symbols");
+    let errors = |s: &gazetteer_core::types::IndexStats| -> Vec<(String, String)> {
+        s.errors.iter().map(|e| (e.file.clone(), e.error.clone())).collect()
+    };
+    assert_eq!(errors(actual), errors(expected), "errors");
+}
+
+#[cfg(feature = "lang-python")]
+#[test]
+fn test_index_traversal_matches_index_workspace_stats() {
+    use gazetteer_core::traversal::{RealFileMetadata, traverse_workspace};
+
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    std::fs::write(workspace.join(".gitignore"), "ignored.py\n").unwrap();
+    std::fs::write(workspace.join("ignored.py"), "def ignored():\n    pass\n").unwrap();
+    std::fs::write(workspace.join("a.py"), "def a():\n    pass\n").unwrap();
+    std::fs::write(workspace.join("b.py"), "class B:\n    pass\n").unwrap();
+    // Non-UTF-8 content with a parseable extension: a Binary skip.
+    std::fs::write(workspace.join("data.py"), [0xffu8, 0xfe, 0x00, 0x81]).unwrap();
+    // No registered parser: a NoParser skip.
+    std::fs::write(workspace.join("notes.txt"), "plain notes\n").unwrap();
+
+    let config = IndexConfig::default();
+    let registry = ParserRegistry::new();
+    let meta = RealFileMetadata;
+
+    // Cold run: the same traversal fed to the split entry point must match index_workspace.
+    let direct_conn = cache::open_memory_cache().unwrap();
+    let direct =
+        indexer::index_workspace(workspace, &config, &direct_conn, &registry, &meta, false);
+
+    let split_conn = cache::open_memory_cache().unwrap();
+    let traversal = traverse_workspace(workspace, &config, &meta, false, |path| {
+        registry.get_parser_for_path(path).is_some()
+    });
+    let split = indexer::index_traversal(
+        workspace,
+        &traversal,
+        &config,
+        &split_conn,
+        &registry,
+        &meta,
+        false,
+    );
+
+    assert_eq!(direct.files_indexed, 2, "a.py and b.py should be indexed: {direct:?}");
+    assert_same_index_stats(&direct, &split);
+
+    // Warm run on the same connections: cache hits must also agree.
+    let direct_warm =
+        indexer::index_workspace(workspace, &config, &direct_conn, &registry, &meta, false);
+    let split_warm = indexer::index_traversal(
+        workspace,
+        &traversal,
+        &config,
+        &split_conn,
+        &registry,
+        &meta,
+        false,
+    );
+
+    assert_eq!(direct_warm.files_cached, 2, "warm run should hit the cache for both files");
+    assert_same_index_stats(&direct_warm, &split_warm);
+}

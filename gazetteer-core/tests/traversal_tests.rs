@@ -64,13 +64,14 @@ impl FileMetadata for FakeFileMetadata {
 }
 
 /// A FileMetadata that can make selected paths fail on stat or on read, and records how
-/// many times each path's content was read. Paths without an override fall back to the
-/// real filesystem.
+/// many times each path was stat'd and how many times its content was read. Paths without
+/// an override fall back to the real filesystem.
 #[derive(Default)]
 struct TrackingMeta {
     sizes: HashMap<PathBuf, u64>,
     stat_fails: HashSet<PathBuf>,
     unreadable: HashSet<PathBuf>,
+    stats: Mutex<HashMap<PathBuf, usize>>,
     reads: Mutex<HashMap<PathBuf, usize>>,
 }
 
@@ -93,10 +94,20 @@ impl TrackingMeta {
     fn reads_of(&self, path: &Path) -> usize {
         self.reads.lock().unwrap().get(path).copied().unwrap_or(0)
     }
+
+    fn stats_of(&self, path: &Path) -> usize {
+        self.stats.lock().unwrap().get(path).copied().unwrap_or(0)
+    }
 }
 
 impl FileMetadata for TrackingMeta {
     fn file_size(&self, path: &Path) -> std::io::Result<u64> {
+        *self
+            .stats
+            .lock()
+            .unwrap()
+            .entry(path.to_path_buf())
+            .or_insert(0) += 1;
         if self.stat_fails.contains(path) {
             return Err(std::io::Error::other("simulated stat failure"));
         }
@@ -1853,4 +1864,212 @@ fn test_traversal_stat_failure_is_recorded_as_error() {
         2,
         "files + skipped + errors must account for every enumerated file"
     );
+}
+
+// ─── Single-walk map scope: index view and map view ───────────────
+
+/// Parseable extensions for the map-scope tests: `.py` and `.md`. Anything else has no parser.
+fn py_or_md(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("py") | Some("md")
+    )
+}
+
+/// Parseable extensions for the read-count test: `.py` only.
+fn py_only(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "py")
+}
+
+fn sorted_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut sorted = paths.to_vec();
+    sorted.sort();
+    sorted
+}
+
+fn sorted_skips(skipped: &[(PathBuf, SkipReason)]) -> Vec<(PathBuf, SkipReason)> {
+    let mut sorted = skipped.to_vec();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    sorted
+}
+
+fn sorted_errors(errors: &[(PathBuf, String)]) -> Vec<(PathBuf, String)> {
+    let mut sorted = errors.to_vec();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    sorted
+}
+
+/// The skip reason recorded for `name` in `skipped`, if any.
+fn skip_reason_for(skipped: &[(PathBuf, SkipReason)], name: &str) -> Option<SkipReason> {
+    skipped
+        .iter()
+        .find(|(p, _)| p.file_name().unwrap() == name)
+        .map(|(_, r)| r.clone())
+}
+
+#[test]
+fn test_map_scope_views_match_direct_traversals() {
+    // One fixture that exercises every rejection path, plus accepted files, so the
+    // combined single-walk result is checked against both direct traversals.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    std::fs::write(workspace.join(".gitignore"), "ignored.py\n").unwrap();
+    std::fs::write(workspace.join("ignored.py"), "def ignored(): pass\n").unwrap();
+    std::fs::write(workspace.join("main.py"), "def main(): pass\n").unwrap();
+    // Special lock file, readable: LockFile in the index view, kept in the map view.
+    std::fs::write(workspace.join("package-lock.json"), "{}\n").unwrap();
+    // Special lock file, unreadable: the lock-file check is name-only and runs before any
+    // read, so the index view reports LockFile and records no error.
+    std::fs::write(workspace.join("Cargo.lock"), "# lock\n").unwrap();
+    // Special by the `.github/workflows/` rule and minified by name.
+    let workflows = workspace.join(".github").join("workflows");
+    std::fs::create_dir_all(&workflows).unwrap();
+    std::fs::write(workflows.join("build.min.yml"), "x: 1\n").unwrap();
+    // Special, single 501-character line: minified by long lines in the index view only.
+    std::fs::write(workspace.join("README.md"), "x".repeat(501)).unwrap();
+    // No parser in the index view; the map view accepts it, but file_patterns does not.
+    std::fs::write(workspace.join("notes.txt"), "plain notes\n").unwrap();
+    // Parseable and not matched by file_patterns: FilePattern in both views.
+    std::fs::write(workspace.join("notes.md"), "# notes\n").unwrap();
+    // Non-UTF-8 content with a parseable extension: Binary in both views.
+    std::fs::write(workspace.join("data.py"), [0xffu8, 0xfe, 0x00, 0x81]).unwrap();
+    // Stat reports a size over the limit: TooLarge in both views.
+    std::fs::write(workspace.join("big.py"), "def big(): pass\n").unwrap();
+    // Inside a submodule: Submodule in both views.
+    let submodule = workspace.join("vendor");
+    std::fs::create_dir_all(&submodule).unwrap();
+    std::fs::write(submodule.join(".git"), "gitdir: ../.git/modules/vendor\n").unwrap();
+    std::fs::write(submodule.join("dep.py"), "def dep(): pass\n").unwrap();
+
+    let config = IndexConfig {
+        file_patterns: vec![
+            "**/*.py".to_string(),
+            "**/README.md".to_string(),
+            "**/Cargo.lock".to_string(),
+            "**/package-lock.json".to_string(),
+            "**/build.min.yml".to_string(),
+        ],
+        ..Default::default()
+    };
+    let meta = TrackingMeta::default()
+        .with_size(workspace.join("big.py"), 100_000_000)
+        .with_permission_denied_read(workspace.join("Cargo.lock"));
+
+    let scoped = gazetteer_core::traversal::traverse_workspace_with_map_scope(
+        workspace,
+        &config,
+        &meta,
+        py_or_md,
+    );
+    let direct_index =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, py_or_md);
+    let direct_map =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, true, |_| true);
+
+    assert_eq!(
+        sorted_paths(&scoped.index.files),
+        sorted_paths(&direct_index.files),
+        "index view files must match a direct traverse_workspace(exempt=false)"
+    );
+    assert_eq!(
+        sorted_skips(&scoped.index.skipped),
+        sorted_skips(&direct_index.skipped),
+        "index view skipped must match a direct traverse_workspace(exempt=false)"
+    );
+    assert_eq!(
+        sorted_errors(&scoped.index.errors),
+        sorted_errors(&direct_index.errors),
+        "index view errors must match a direct traverse_workspace(exempt=false)"
+    );
+    assert_eq!(
+        sorted_paths(&scoped.map_files),
+        sorted_paths(&direct_map.files),
+        "map view files must match a direct traverse_workspace(exempt=true, accept-all)"
+    );
+
+    // Coverage: the fixture really hits each rejection path, so the equivalence above is
+    // not vacuous.
+    let skipped = &scoped.index.skipped;
+    assert_eq!(skip_reason_for(skipped, "ignored.py"), Some(SkipReason::Gitignore));
+    assert_eq!(skip_reason_for(skipped, "package-lock.json"), Some(SkipReason::LockFile));
+    assert_eq!(skip_reason_for(skipped, "Cargo.lock"), Some(SkipReason::LockFile));
+    assert_eq!(skip_reason_for(skipped, "build.min.yml"), Some(SkipReason::Minified));
+    assert_eq!(skip_reason_for(skipped, "README.md"), Some(SkipReason::Minified));
+    assert_eq!(skip_reason_for(skipped, "notes.txt"), Some(SkipReason::NoParser));
+    assert_eq!(skip_reason_for(skipped, "notes.md"), Some(SkipReason::FilePattern));
+    assert_eq!(skip_reason_for(skipped, "data.py"), Some(SkipReason::Binary));
+    assert_eq!(skip_reason_for(skipped, "big.py"), Some(SkipReason::TooLarge));
+    assert_eq!(skip_reason_for(skipped, "dep.py"), Some(SkipReason::Submodule));
+    assert!(
+        scoped.index.errors.is_empty(),
+        "an unreadable special lock file must not surface as an index error, got: {:?}",
+        scoped.index.errors
+    );
+
+    // The map view keeps the special files the index view rejected, and nothing else.
+    let map_names = file_names_in(&scoped.map_files);
+    for name in ["main.py", "package-lock.json", "build.min.yml", "README.md"] {
+        assert!(map_names.contains(&name), "{name} must be in map_files, got: {map_names:?}");
+    }
+    for name in [
+        "Cargo.lock",
+        "ignored.py",
+        "notes.txt",
+        "notes.md",
+        "data.py",
+        "big.py",
+        "dep.py",
+    ] {
+        assert!(!map_names.contains(&name), "{name} must not be in map_files, got: {map_names:?}");
+    }
+}
+
+#[test]
+fn test_map_scope_reads_and_stats_each_file_at_most_once() {
+    // A file classified by both views is stat'd and read once; the second view reuses the
+    // result. README.md and notes.txt have no parser in the index view, so only the map view
+    // reads them.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let main = workspace.join("main.py");
+    let readme = workspace.join("README.md");
+    let notes = workspace.join("notes.txt");
+    std::fs::write(&main, "def main(): pass\n").unwrap();
+    std::fs::write(&readme, "# readme\n").unwrap();
+    std::fs::write(&notes, "plain notes\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = TrackingMeta::default();
+
+    let scoped = gazetteer_core::traversal::traverse_workspace_with_map_scope(
+        workspace,
+        &config,
+        &meta,
+        py_only,
+    );
+
+    assert!(
+        scoped.index.files.contains(&main),
+        "main.py must be accepted by the index view"
+    );
+    assert!(scoped.map_files.contains(&main), "main.py must be in map_files");
+    assert!(scoped.map_files.contains(&readme), "README.md must be in map_files");
+    assert!(scoped.map_files.contains(&notes), "notes.txt must be in map_files");
+
+    for path in [&main, &readme, &notes] {
+        assert_eq!(
+            meta.stats_of(path),
+            1,
+            "{} must be stat'd exactly once across both views",
+            path.display()
+        );
+        assert_eq!(
+            meta.reads_of(path),
+            1,
+            "{} must be read exactly once across both views",
+            path.display()
+        );
+    }
 }

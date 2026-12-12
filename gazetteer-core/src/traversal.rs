@@ -8,6 +8,7 @@ use crate::service::util::glob_match;
 use crate::types::IndexConfig;
 use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;
+use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -71,6 +72,7 @@ pub enum SkipReason {
 }
 
 /// Result of traversing a workspace.
+#[derive(Default)]
 pub struct TraversalResult {
     /// Files eligible for indexing.
     pub files: Vec<PathBuf>,
@@ -85,10 +87,19 @@ pub struct TraversalResult {
     pub errors: Vec<(PathBuf, String)>,
 }
 
-struct FileCollector<'a> {
-    files: &'a mut Vec<PathBuf>,
-    skipped: &'a mut Vec<(PathBuf, SkipReason)>,
-    errors: &'a mut Vec<(PathBuf, String)>,
+/// Which files a traversal accepts. Each view classifies the same candidates with its own
+/// flags and parser predicate, and produces its own [`TraversalResult`].
+struct View<'a> {
+    exempt_special_files: bool,
+    has_parser: &'a dyn Fn(&Path) -> bool,
+}
+
+/// One entry from the directory walk, in walk order.
+enum WalkEntry {
+    /// A file that passed every ignore rule. Still subject to the per-file checks.
+    Candidate(PathBuf),
+    /// A file excluded by an ignore rule. The reason is the same for every view.
+    Ignored(PathBuf, SkipReason),
 }
 
 /// Traverse a workspace directory and return files eligible for indexing.
@@ -107,10 +118,95 @@ pub fn traverse_workspace(
     exempt_special_files: bool,
     has_parser: impl Fn(&Path) -> bool,
 ) -> TraversalResult {
-    let mut files = Vec::new();
-    let mut skipped = Vec::new();
-    let mut errors = Vec::new();
+    let view = View {
+        exempt_special_files,
+        has_parser: &has_parser,
+    };
+    let [result] = traverse_views(workspace_path, config, meta, [view]);
+    result
+}
 
+/// The indexing and map views of one workspace, produced by a single traversal.
+pub struct MapScopedTraversal {
+    /// The strict indexing view. Equal to [`traverse_workspace`] with `exempt_special_files`
+    /// false and the caller's `has_parser`.
+    pub index: TraversalResult,
+    /// The map's in-scope files. Equal to the `files` of [`traverse_workspace`] with
+    /// `exempt_special_files` true and every file accepted by the parser check. This view's
+    /// skipped and errors are discarded.
+    pub map_files: Vec<PathBuf>,
+}
+
+/// Traverse a workspace once and classify every candidate for both the indexing view and
+/// the map view.
+///
+/// The directory walk, the submodule check, and each file's stat and content read run once
+/// per file and are shared by both views.
+pub fn traverse_workspace_with_map_scope(
+    workspace_path: &Path,
+    config: &IndexConfig,
+    meta: &dyn FileMetadata,
+    has_parser: impl Fn(&Path) -> bool,
+) -> MapScopedTraversal {
+    let accept_all = |_: &Path| true;
+    let [index, map] = traverse_views(
+        workspace_path,
+        config,
+        meta,
+        [
+            View {
+                exempt_special_files: false,
+                has_parser: &has_parser,
+            },
+            View {
+                exempt_special_files: true,
+                has_parser: &accept_all,
+            },
+        ],
+    );
+    MapScopedTraversal {
+        index,
+        map_files: map.files,
+    }
+}
+
+/// Walk the workspace once and classify each candidate under every view. Returns one
+/// [`TraversalResult`] per view, in the same order as `views`.
+fn traverse_views<const N: usize>(
+    workspace_path: &Path,
+    config: &IndexConfig,
+    meta: &dyn FileMetadata,
+    views: [View<'_>; N],
+) -> [TraversalResult; N] {
+    let mut results: [TraversalResult; N] = std::array::from_fn(|_| TraversalResult::default());
+
+    for entry in walk_workspace(workspace_path, config) {
+        match entry {
+            WalkEntry::Ignored(path, reason) => {
+                for result in &mut results {
+                    result.skipped.push((path.clone(), reason.clone()));
+                }
+            }
+            WalkEntry::Candidate(path) => {
+                let probe = FileProbe::new(&path, meta, config, workspace_path);
+                for (view, result) in views.iter().zip(results.iter_mut()) {
+                    match classify_file(&probe, config, view, workspace_path) {
+                        Outcome::Accepted => result.files.push(path.clone()),
+                        Outcome::Skipped(reason) => result.skipped.push((path.clone(), reason)),
+                        Outcome::Failed(error) => result.errors.push((path.clone(), error)),
+                    }
+                }
+            }
+        }
+    }
+
+    results
+}
+
+/// Walk the workspace once, returning its files in walk order. Directories are not
+/// returned. Files excluded by an ignore rule are returned as [`WalkEntry::Ignored`] with
+/// their reason; the rest are [`WalkEntry::Candidate`].
+fn walk_workspace(workspace_path: &Path, config: &IndexConfig) -> Vec<WalkEntry> {
     // Build exclude-pattern override matcher used for attribution.
     let exclude_override = build_exclude_override(workspace_path, &config.exclude_patterns);
 
@@ -148,6 +244,7 @@ pub fn traverse_workspace(
     // Walker D: raw walker (all filters disabled) to enumerate the frontier.
     let raw_walker = build_raw_walker(workspace_path, frontier);
 
+    let mut entries = Vec::new();
     for entry in raw_walker {
         let entry = match entry {
             Ok(e) => e,
@@ -174,43 +271,26 @@ pub fn traverse_workspace(
         }
 
         if full_filtered.contains(&path) {
-            let mut collector = FileCollector {
-                files: &mut files,
-                skipped: &mut skipped,
-                errors: &mut errors,
-            };
-            process_file(
-                &path,
-                config,
-                meta,
-                exempt_special_files,
-                &has_parser,
-                &mut collector,
-                workspace_path,
-            );
-            continue;
+            entries.push(WalkEntry::Candidate(path));
         } else if gitignore_filtered.contains(&path) {
             // Filtered by gazetteerignore or exclude_patterns.
             if !gazetteerignore_filtered.contains(&path) {
                 debug!(path = %path.display(), "skipping: gazetteerignored");
-                skipped.push((path, SkipReason::GazetteerIgnore));
+                entries.push(WalkEntry::Ignored(path, SkipReason::GazetteerIgnore));
             } else {
                 debug!(path = %path.display(), "skipping: exclude pattern");
-                skipped.push((path, SkipReason::ExcludePattern));
+                entries.push(WalkEntry::Ignored(path, SkipReason::ExcludePattern));
             }
         } else {
             // Filtered by gitignore (including global and .git/info/exclude).
             debug!(path = %path.display(), "skipping: gitignored");
-            skipped.push((path, SkipReason::Gitignore));
+            entries.push(WalkEntry::Ignored(path, SkipReason::Gitignore));
         }
     }
 
-    TraversalResult {
-        files,
-        skipped,
-        errors,
-    }
+    entries
 }
+
 
 /// Build an exclude-pattern override matcher.
 fn build_exclude_override(
@@ -325,22 +405,85 @@ fn workspace_in_git_repo(workspace_path: &Path) -> bool {
     false
 }
 
-fn process_file(
-    path: &Path,
+/// Disk-touching facts about one candidate file. Every view that classifies the file reads
+/// these through the probe, so the stat and the content read each run at most once per file.
+struct FileProbe<'a> {
+    path: &'a Path,
+    meta: &'a dyn FileMetadata,
+    /// Inside a git submodule while submodules are not indexed.
+    in_submodule: bool,
+    stat: OnceCell<Result<u64, String>>,
+    read: OnceCell<Result<String, ReadFailure>>,
+}
+
+/// Why a file's content could not be read.
+enum ReadFailure {
+    /// Not valid UTF-8.
+    Binary,
+    /// Any other IO error, with its message.
+    Io(String),
+}
+
+/// The verdict one view reaches for one candidate file.
+enum Outcome {
+    /// Eligible for indexing.
+    Accepted,
+    /// Rejected by a filter.
+    Skipped(SkipReason),
+    /// Could not be checked because of an IO error.
+    Failed(String),
+}
+
+impl<'a> FileProbe<'a> {
+    fn new(
+        path: &'a Path,
+        meta: &'a dyn FileMetadata,
+        config: &IndexConfig,
+        workspace_root: &Path,
+    ) -> Self {
+        Self {
+            path,
+            meta,
+            in_submodule: !config.index_submodules && is_inside_submodule(path, workspace_root),
+            stat: OnceCell::new(),
+            read: OnceCell::new(),
+        }
+    }
+
+    /// File size from the first stat, or that stat's error message.
+    fn size(&self) -> &Result<u64, String> {
+        self.stat
+            .get_or_init(|| self.meta.file_size(self.path).map_err(|e| e.to_string()))
+    }
+
+    /// File content from the first read, or the reason the read failed.
+    fn content(&self) -> &Result<String, ReadFailure> {
+        self.read.get_or_init(|| {
+            self.meta.read_to_string(self.path).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::InvalidData {
+                    ReadFailure::Binary
+                } else {
+                    ReadFailure::Io(e.to_string())
+                }
+            })
+        })
+    }
+}
+
+/// Classify one candidate under one view. Checks run in a fixed order, cheapest first, and
+/// the content read happens only after every path and stat check has accepted the file.
+fn classify_file(
+    probe: &FileProbe<'_>,
     config: &IndexConfig,
-    meta: &dyn FileMetadata,
-    exempt_special_files: bool,
-    has_parser: &impl Fn(&Path) -> bool,
-    collector: &mut FileCollector<'_>,
+    view: &View<'_>,
     workspace_root: &Path,
-) {
+) -> Outcome {
+    let path = probe.path;
+
     // Filter 3: git submodules
-    if !config.index_submodules && is_inside_submodule(path, workspace_root) {
+    if probe.in_submodule {
         debug!(path = %path.display(), "skipping file inside submodule");
-        collector
-            .skipped
-            .push((path.to_path_buf(), SkipReason::Submodule));
-        return;
+        return Outcome::Skipped(SkipReason::Submodule);
     }
 
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -349,7 +492,7 @@ fn process_file(
     // exempt from the minified-by-name, lock-file, and minified-by-long-lines heuristics,
     // so they stay in scope for the map's special-files section. Every other filter still
     // applies to them. Real indexing never sets the flag, so its behavior is unchanged.
-    let exempt_from_heuristics = exempt_special_files && {
+    let exempt_from_heuristics = view.exempt_special_files && {
         let relative = crate::indexer::relative_path_str(path, workspace_root);
         crate::mapgen::is_special_file(&relative)
     };
@@ -357,45 +500,32 @@ fn process_file(
     // Filter 5: minified files (name pattern)
     if !exempt_from_heuristics && is_minified_by_name(file_name) {
         warn!(path = %path.display(), "skipping minified file (name)");
-        collector
-            .skipped
-            .push((path.to_path_buf(), SkipReason::Minified));
-        return;
+        return Outcome::Skipped(SkipReason::Minified);
     }
 
     // Filter 6: lock files
     if !exempt_from_heuristics && LOCK_FILES.contains(&file_name) {
         warn!(path = %path.display(), "skipping lock file");
-        collector
-            .skipped
-            .push((path.to_path_buf(), SkipReason::LockFile));
-        return;
+        return Outcome::Skipped(SkipReason::LockFile);
     }
 
     // Filter 8: file size (stat only, before any content read)
-    match meta.file_size(path) {
-        Ok(size) if size > config.max_file_size_bytes => {
-            warn!(path = %path.display(), size = size, "skipping file: too large");
-            collector
-                .skipped
-                .push((path.to_path_buf(), SkipReason::TooLarge));
-            return;
+    match probe.size() {
+        Ok(size) if *size > config.max_file_size_bytes => {
+            warn!(path = %path.display(), size = *size, "skipping file: too large");
+            return Outcome::Skipped(SkipReason::TooLarge);
         }
         Ok(_) => {}
         Err(e) => {
             warn!(path = %path.display(), error = %e, "could not read file size");
-            collector.errors.push((path.to_path_buf(), e.to_string()));
-            return;
+            return Outcome::Failed(e.clone());
         }
     }
 
     // Check if we have a parser for this file
-    if !has_parser(path) {
+    if !(view.has_parser)(path) {
         debug!(path = %path.display(), "no parser for extension");
-        collector
-            .skipped
-            .push((path.to_path_buf(), SkipReason::NoParser));
-        return;
+        return Outcome::Skipped(SkipReason::NoParser);
     }
 
     // Apply file_patterns allowlist: if non-empty, skip files not matching any pattern
@@ -403,42 +533,32 @@ fn process_file(
         && !matches_file_patterns(&config.file_patterns, &path.to_string_lossy())
     {
         debug!(path = %path.display(), "skipping: does not match file_patterns");
-        collector
-            .skipped
-            .push((path.to_path_buf(), SkipReason::FilePattern));
-        return;
+        return Outcome::Skipped(SkipReason::FilePattern);
     }
 
     // Filter 7: binary files (non-UTF-8) and minified by long lines. Reads content,
     // so it runs only after every path/stat-only check above has accepted the file.
-    let content = match meta.read_to_string(path) {
+    let content = match probe.content() {
         Ok(c) => c,
-        Err(e) => {
-            if e.kind() == std::io::ErrorKind::InvalidData {
-                // Actual binary file (invalid UTF-8)
-                warn!(path = %path.display(), "skipping binary file");
-                collector
-                    .skipped
-                    .push((path.to_path_buf(), SkipReason::Binary));
-            } else {
-                // IO error (e.g. permission denied) — report as an error
-                warn!(path = %path.display(), error = %e, "could not read file");
-                collector.errors.push((path.to_path_buf(), e.to_string()));
-            }
-            return;
+        Err(ReadFailure::Binary) => {
+            // Actual binary file (invalid UTF-8)
+            warn!(path = %path.display(), "skipping binary file");
+            return Outcome::Skipped(SkipReason::Binary);
+        }
+        Err(ReadFailure::Io(e)) => {
+            // IO error (e.g. permission denied) — report as an error
+            warn!(path = %path.display(), error = %e, "could not read file");
+            return Outcome::Failed(e.clone());
         }
     };
 
     // Filter 5 (content check): minified by long lines
-    if !exempt_from_heuristics && has_long_lines(&content) {
+    if !exempt_from_heuristics && has_long_lines(content) {
         warn!(path = %path.display(), "skipping minified file (long lines)");
-        collector
-            .skipped
-            .push((path.to_path_buf(), SkipReason::Minified));
-        return;
+        return Outcome::Skipped(SkipReason::Minified);
     }
 
-    collector.files.push(path.to_path_buf());
+    Outcome::Accepted
 }
 
 /// Whether `path` matches at least one `file_patterns` glob.
