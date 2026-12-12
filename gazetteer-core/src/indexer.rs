@@ -70,8 +70,9 @@ pub fn index_workspace(
     });
 
     // Files excluded by .gitignore, .gazetteerignore, or exclude_patterns were never in
-    // scope for indexing (the traversal's raw walk only enumerates them to attribute the
-    // reason), so they are not counted as scanned or skipped.
+    // scope for indexing (the traversal only attributes the reason for direct children of
+    // in-scope directories, so nested files in excluded directories are not reported at
+    // all), so they are not counted as scanned or skipped.
     let counted_skips = traversal
         .skipped
         .iter()

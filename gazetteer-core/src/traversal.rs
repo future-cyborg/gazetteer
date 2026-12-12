@@ -10,6 +10,7 @@ use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tracing::{debug, warn};
 
 /// Well-known lock files to skip.
@@ -73,7 +74,10 @@ pub enum SkipReason {
 pub struct TraversalResult {
     /// Files eligible for indexing.
     pub files: Vec<PathBuf>,
-    /// Files excluded by a filter, each with the reason.
+    /// Files excluded by a filter, each with the reason. Ignore-rule exclusions
+    /// (`Gitignore`, `GazetteerIgnore`, `ExcludePattern`) are reported only for files
+    /// directly inside an in-scope directory; files nested inside an already
+    /// out-of-scope directory are not enumerated and appear in neither `files` nor here.
     pub skipped: Vec<(PathBuf, SkipReason)>,
     /// Files that could not be read due to IO errors (e.g. permission denied).
     /// These are distinct from binary/skipped files and should be reported in
@@ -113,18 +117,36 @@ pub fn traverse_workspace(
     let in_git_repo = workspace_in_git_repo(workspace_path);
 
     // Walker A: full filtered walker (gitignore + gazetteerignore + exclude_patterns).
-    let full_filtered =
-        collect_filtered_files(workspace_path, &exclude_override, true, in_git_repo);
+    // Its files are the in-scope result; its directories bound the walks below.
+    let (full_filtered, mut in_scope_dirs) =
+        collect_entries(&build_full_filtered_walker(
+            workspace_path,
+            &exclude_override,
+            in_git_repo,
+        ));
+    in_scope_dirs.insert(workspace_path.to_path_buf());
+    let in_scope_dirs = Arc::new(in_scope_dirs);
+
+    // Walkers B, C, D only need answers for the frontier: entries that are direct children
+    // of an in-scope directory. Everything below an out-of-scope directory is never entered.
+    let frontier = frontier_filter(Arc::clone(&in_scope_dirs));
 
     // Walker B: gitignore-only filtered walker (no gazetteerignore, no overrides).
-    let gitignore_filtered = collect_gitignore_only_files(workspace_path, in_git_repo);
+    let mut gitignore_builder = build_gitignore_only_walker(workspace_path, in_git_repo);
+    gitignore_builder.filter_entry(frontier.clone());
+    let (gitignore_filtered, _) = collect_entries(&gitignore_builder);
 
     // Walker C: gitignore + gazetteerignore (no exclude_patterns override).
-    let gazetteerignore_filtered =
-        collect_gazetteerignore_filtered_files(workspace_path, in_git_repo);
+    let mut gazetteerignore_builder = build_full_filtered_walker(
+        workspace_path,
+        &ignore::overrides::Override::empty(),
+        in_git_repo,
+    );
+    gazetteerignore_builder.filter_entry(frontier.clone());
+    let (gazetteerignore_filtered, _) = collect_entries(&gazetteerignore_builder);
 
-    // Walker D: raw walker (all filters disabled) to enumerate all files.
-    let raw_walker = build_raw_walker(workspace_path);
+    // Walker D: raw walker (all filters disabled) to enumerate the frontier.
+    let raw_walker = build_raw_walker(workspace_path, frontier);
 
     for entry in raw_walker {
         let entry = match entry {
@@ -137,8 +159,12 @@ pub fn traverse_workspace(
 
         let path = entry.path().to_path_buf();
 
-        // Skip directories (only process regular files).
+        // Directories are never reported. An ignored directory is a frontier entry whose
+        // contents were not enumerated, so it is only logged.
         if entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
+            if !in_scope_dirs.contains(&path) {
+                debug!(path = %path.display(), "skipping: ignored directory");
+            }
             continue;
         }
 
@@ -237,7 +263,10 @@ fn build_gitignore_only_walker(workspace_path: &Path, in_git_repo: bool) -> Walk
     builder
 }
 
-fn build_raw_walker(workspace_path: &Path) -> ignore::Walk {
+fn build_raw_walker(
+    workspace_path: &Path,
+    frontier: impl Fn(&ignore::DirEntry) -> bool + Send + Sync + 'static,
+) -> ignore::Walk {
     let mut builder = WalkBuilder::new(workspace_path);
     builder
         .hidden(false)
@@ -247,21 +276,25 @@ fn build_raw_walker(workspace_path: &Path) -> ignore::Walk {
         .git_global(false)
         .git_exclude(false)
         .follow_links(false);
+    builder.filter_entry(frontier);
     builder.build()
 }
 
-fn collect_filtered_files(
-    workspace_path: &Path,
-    overrides: &ignore::overrides::Override,
-    use_gazetteerignore: bool,
-    in_git_repo: bool,
-) -> HashSet<PathBuf> {
-    let builder = if use_gazetteerignore {
-        build_full_filtered_walker(workspace_path, overrides, in_git_repo)
-    } else {
-        build_gitignore_only_walker(workspace_path, in_git_repo)
-    };
-    let mut set = HashSet::new();
+/// Predicate that admits only the walk root and direct children of in-scope directories.
+/// Used as a `filter_entry` on the frontier walkers, so an out-of-scope directory is
+/// yielded (for attribution) but never descended into.
+fn frontier_filter(
+    in_scope_dirs: Arc<HashSet<PathBuf>>,
+) -> impl Fn(&ignore::DirEntry) -> bool + Clone + Send + Sync + 'static {
+    move |e: &ignore::DirEntry| {
+        e.depth() == 0 || e.path().parent().is_some_and(|p| in_scope_dirs.contains(p))
+    }
+}
+
+/// Run a walk to completion, returning the files and directories it yielded.
+fn collect_entries(builder: &WalkBuilder) -> (HashSet<PathBuf>, HashSet<PathBuf>) {
+    let mut files = HashSet::new();
+    let mut dirs = HashSet::new();
     for entry in builder.build() {
         let entry = match entry {
             Ok(e) => e,
@@ -270,32 +303,14 @@ fn collect_filtered_files(
                 continue;
             }
         };
-        if entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
-            set.insert(entry.path().to_path_buf());
+        let file_type = entry.file_type();
+        if file_type.is_some_and(|ft| ft.is_file()) {
+            files.insert(entry.path().to_path_buf());
+        } else if file_type.is_some_and(|ft| ft.is_dir()) {
+            dirs.insert(entry.path().to_path_buf());
         }
     }
-    set
-}
-
-fn collect_gitignore_only_files(workspace_path: &Path, in_git_repo: bool) -> HashSet<PathBuf> {
-    collect_filtered_files(
-        workspace_path,
-        &ignore::overrides::Override::empty(),
-        false,
-        in_git_repo,
-    )
-}
-
-fn collect_gazetteerignore_filtered_files(
-    workspace_path: &Path,
-    in_git_repo: bool,
-) -> HashSet<PathBuf> {
-    collect_filtered_files(
-        workspace_path,
-        &ignore::overrides::Override::empty(),
-        true,
-        in_git_repo,
-    )
+    (files, dirs)
 }
 
 fn workspace_in_git_repo(workspace_path: &Path) -> bool {
