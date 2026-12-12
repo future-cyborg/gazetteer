@@ -210,6 +210,44 @@ fn test_traversal_skips_minified_by_long_lines() {
 }
 
 #[test]
+fn test_traversal_does_not_skip_file_with_one_long_outlier_line() {
+    // Regression: a many-line file with one long outlier line is not minified.
+    // Real-indexing path (exempt_special_files=false), non-special filename.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let mut notes = "normal line of text\n".repeat(20);
+    notes.push_str(&"x".repeat(600));
+    notes.push('\n');
+    std::fs::write(workspace.join("notes.md"), notes).unwrap();
+
+    // `|_| true`: notes.md has no tree-sitter parser, so a registry-backed predicate
+    // would route it to NoParser and it could never reach `files`.
+    let config = IndexConfig::default();
+    let meta = FakeFileMetadata::new();
+    let result = gazetteer_core::traversal::traverse_workspace(
+        workspace,
+        &config,
+        &meta,
+        false,
+        |_| true,
+    );
+
+    assert!(
+        !result
+            .skipped
+            .iter()
+            .any(|(p, r)| p.file_name().unwrap() == "notes.md" && *r == SkipReason::Minified),
+        "notes.md with one long outlier line must not be skipped as minified"
+    );
+    assert!(
+        file_names_in(&result.files).contains(&"notes.md"),
+        "notes.md with one long outlier line must reach files, got: {:?}",
+        file_names_in(&result.files)
+    );
+}
+
+#[test]
 fn test_traversal_skips_binary_files() {
     let tmp = TempDir::new().unwrap();
     let workspace = tmp.path();
@@ -1353,8 +1391,8 @@ fn test_special_file_with_long_line_is_not_skipped_as_minified() {
     let tmp = TempDir::new().unwrap();
     let workspace = tmp.path();
 
-    let readme = format!("# Title\n{}\n", "x".repeat(501));
-    std::fs::write(workspace.join("README.md"), readme).unwrap();
+    // Single-line, minified-shaped content: trips the heuristic absent the exemption.
+    std::fs::write(workspace.join("README.md"), "x".repeat(501)).unwrap();
 
     let result = traverse_parseable(workspace, true);
 
@@ -1449,8 +1487,8 @@ fn test_special_file_with_long_line_keeps_minified_reason_without_parser() {
     let tmp = TempDir::new().unwrap();
     let workspace = tmp.path();
 
-    let readme = format!("# Title\n{}\n", "x".repeat(501));
-    std::fs::write(workspace.join("README.md"), readme).unwrap();
+    // Single-line, minified-shaped content: trips the heuristic with the flag off.
+    std::fs::write(workspace.join("README.md"), "x".repeat(501)).unwrap();
 
     let config = IndexConfig::default();
     let meta = FakeFileMetadata::new();

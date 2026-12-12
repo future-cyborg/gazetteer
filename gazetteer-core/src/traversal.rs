@@ -52,7 +52,8 @@ pub enum SkipReason {
     GazetteerIgnore,
     /// Matched an `exclude_patterns` glob (global, workspace, or request).
     ExcludePattern,
-    /// Looks minified: a `*.min.*` file name, or lines too long for source code.
+    /// Looks minified: a `*.min.*` file name, or content compressed onto very few
+    /// lines with a high average line length (not merely one long line).
     Minified,
     /// A well-known lock file, such as `Cargo.lock` or `package-lock.json`.
     LockFile,
@@ -439,8 +440,20 @@ fn is_minified_by_name(file_name: &str) -> bool {
     file_name.find(".min.").map(|idx| idx > 0).unwrap_or(false)
 }
 
+/// Genuine minified bundles compress content onto very few lines with a high
+/// average line length. A normal source/doc file with one long outlier line
+/// among many normal-length lines does not match this shape and must not be
+/// flagged minified just for containing one long line.
+const MINIFIED_MAX_LINE_COUNT: usize = 10;
+const MINIFIED_AVG_LINE_LEN: usize = 500;
+
 fn has_long_lines(content: &str) -> bool {
-    content.lines().any(|line| line.len() > 500)
+    let lines: Vec<&str> = content.lines().collect();
+    if lines.is_empty() || lines.len() > MINIFIED_MAX_LINE_COUNT {
+        return false;
+    }
+    let total_len: usize = lines.iter().map(|l| l.len()).sum();
+    (total_len / lines.len()) > MINIFIED_AVG_LINE_LEN
 }
 
 /// Check if a file path is inside a git submodule.
