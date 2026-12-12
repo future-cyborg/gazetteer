@@ -1579,3 +1579,54 @@ fn test_special_file_binary_still_skipped_as_binary() {
         assert!(!file_names_in(&result.files).contains(&"README.md"));
     }
 }
+
+// ─── Ignored directory contents are not enumerated ────────────────────────────
+
+#[test]
+fn test_traversal_gitignored_directory_nested_files_not_reported() {
+    // Contract: a file nested several levels inside a gitignored directory is not
+    // enumerated at all, so it appears in neither `files` nor `skipped`. Only direct
+    // children of in-scope directories get individual skip-reason attribution.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    std::process::Command::new("git")
+        .args(["init"])
+        .current_dir(workspace)
+        .output()
+        .ok();
+
+    std::fs::write(workspace.join(".gitignore"), "build/\nignored.py\n").unwrap();
+    let nested = workspace.join("build").join("deep").join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("x.py"), "def x(): pass\n").unwrap();
+    std::fs::write(workspace.join("ignored.py"), "def ignored(): pass\n").unwrap();
+    std::fs::write(workspace.join("included.py"), "def included(): pass\n").unwrap();
+
+    let result = traverse_parseable(workspace, false);
+
+    let build_dir = workspace.join("build");
+    assert!(
+        !result.files.iter().any(|p| p.starts_with(&build_dir)),
+        "files nested under gitignored build/ must not be in files, got: {:?}",
+        result.files
+    );
+    assert!(
+        !result.skipped.iter().any(|(p, _)| p.starts_with(&build_dir)),
+        "files nested under gitignored build/ must not appear in skipped, got: {:?}",
+        result.skipped
+    );
+    assert!(
+        result
+            .skipped
+            .iter()
+            .any(|(p, r)| p.file_name().unwrap() == "ignored.py" && *r == SkipReason::Gitignore),
+        "shallow gitignored ignored.py must still be reported as Gitignore, got: {:?}",
+        result.skipped
+    );
+    assert!(
+        file_names_in(&result.files).contains(&"included.py"),
+        "included.py must reach files, got: {:?}",
+        file_names_in(&result.files)
+    );
+}
