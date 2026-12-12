@@ -127,6 +127,8 @@ Response (`IndexRepositoryResponse`):
 
 `files_scanned` equals `files_indexed + files_skipped`. `files_indexed` includes cache hits, so `files_cached` is a subset of it (`files_indexed >= files_cached`). `files_skipped` counts every file that was reached and rejected: too large, binary (non-UTF-8), minified, lock file, inside a submodule, no parser for its extension (`NoParser` — unrecognized extensions are counted here), outside `file_patterns`, unreadable, unparseable or timed out — plus traversal IO `errors`. Files excluded by `.gitignore`, `.gazetteerignore`, `exclude_patterns`, or gazetteer's own cache files are out of scope and counted in neither.
 
+`duration_ms` times only the indexing pass. `generate`'s `generation_time_ms` covers the whole request, including that same pass plus ranking and rendering, so it's always larger. Don't compare the two to judge which command is "faster".
+
 ### `query`
 
 Request (`QuerySymbolsRequest`) — `query` fields are all optional, but filter it or you'll get the whole cache back:

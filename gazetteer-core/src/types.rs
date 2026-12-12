@@ -153,7 +153,9 @@ pub struct IndexStats {
     pub files_skipped: u64,
     /// Total symbols across all indexed files, cached and freshly parsed.
     pub total_symbols: u64,
-    /// Wall-clock duration of the indexing run, in milliseconds.
+    /// Wall-clock time of the indexing pass only (traversal plus per-file cache lookup/parse/write),
+    /// in milliseconds. Excludes cache open and config loading. Not comparable to `generate`'s
+    /// `generation_time_ms`, which includes this same pass plus map construction.
     pub duration_ms: u64,
     /// Per-file errors encountered during the run.
     pub errors: Vec<FileError>,
