@@ -11,8 +11,10 @@ fn make_workspace_with_binary() -> TempDir {
     let tmp = TempDir::new().unwrap();
     // A Python file so indexing has something to do.
     std::fs::write(tmp.path().join("main.py"), "def hello():\n    pass\n").unwrap();
-    // A binary file so a WARN-level skip is emitted.
-    std::fs::write(tmp.path().join("image.bin"), b"\x00\x01\x02\x03\xff\xfe").unwrap();
+    // A binary file so a WARN-level skip is emitted. It needs a registered parser
+    // extension: files without a parser are rejected as NoParser before the content
+    // read, so only a parseable binary file reaches the WARN-level binary skip.
+    std::fs::write(tmp.path().join("blob.py"), b"\x00\x01\x02\x03\xff\xfe").unwrap();
     tmp
 }
 

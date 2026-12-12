@@ -101,7 +101,9 @@ pub struct MapMetadata {
     pub files_included: u32,
     /// Number of definition symbols listed in `map`. Reference symbols are never listed.
     pub symbols_included: u32,
-    /// Wall-clock time for the request in milliseconds, including indexing.
+    /// Wall-clock time for the whole request in milliseconds: cache open, the indexing pass,
+    /// ranking and rendering. Always exceeds an `index` run's `duration_ms` on the same
+    /// workspace; don't compare the two as speed measures.
     pub generation_time_ms: u64,
     /// Fraction of files indexed this request whose symbols came from the cache (0.0 to 1.0). `0.0` when no files were indexed.
     pub cache_hit_rate: f64,

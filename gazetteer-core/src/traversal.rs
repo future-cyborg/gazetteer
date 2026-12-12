@@ -372,26 +372,7 @@ fn process_file(
         return;
     }
 
-    // Filter 7: binary files (non-UTF-8) and minified by long lines.
-    let content = match meta.read_to_string(path) {
-        Ok(c) => c,
-        Err(e) => {
-            if e.kind() == std::io::ErrorKind::InvalidData {
-                // Actual binary file (invalid UTF-8)
-                warn!(path = %path.display(), "skipping binary file");
-                collector
-                    .skipped
-                    .push((path.to_path_buf(), SkipReason::Binary));
-            } else {
-                // IO error (e.g. permission denied) — report as an error
-                warn!(path = %path.display(), error = %e, "could not read file");
-                collector.errors.push((path.to_path_buf(), e.to_string()));
-            }
-            return;
-        }
-    };
-
-    // Filter 8: file size
+    // Filter 8: file size (stat only, before any content read)
     match meta.file_size(path) {
         Ok(size) if size > config.max_file_size_bytes => {
             warn!(path = %path.display(), size = size, "skipping file: too large");
@@ -400,20 +381,12 @@ fn process_file(
                 .push((path.to_path_buf(), SkipReason::TooLarge));
             return;
         }
+        Ok(_) => {}
         Err(e) => {
             warn!(path = %path.display(), error = %e, "could not read file size");
+            collector.errors.push((path.to_path_buf(), e.to_string()));
             return;
         }
-        _ => {}
-    }
-
-    // Filter 5 (content check): minified by long lines
-    if !exempt_from_heuristics && has_long_lines(&content) {
-        warn!(path = %path.display(), "skipping minified file (long lines)");
-        collector
-            .skipped
-            .push((path.to_path_buf(), SkipReason::Minified));
-        return;
     }
 
     // Check if we have a parser for this file
@@ -433,6 +406,35 @@ fn process_file(
         collector
             .skipped
             .push((path.to_path_buf(), SkipReason::FilePattern));
+        return;
+    }
+
+    // Filter 7: binary files (non-UTF-8) and minified by long lines. Reads content,
+    // so it runs only after every path/stat-only check above has accepted the file.
+    let content = match meta.read_to_string(path) {
+        Ok(c) => c,
+        Err(e) => {
+            if e.kind() == std::io::ErrorKind::InvalidData {
+                // Actual binary file (invalid UTF-8)
+                warn!(path = %path.display(), "skipping binary file");
+                collector
+                    .skipped
+                    .push((path.to_path_buf(), SkipReason::Binary));
+            } else {
+                // IO error (e.g. permission denied) — report as an error
+                warn!(path = %path.display(), error = %e, "could not read file");
+                collector.errors.push((path.to_path_buf(), e.to_string()));
+            }
+            return;
+        }
+    };
+
+    // Filter 5 (content check): minified by long lines
+    if !exempt_from_heuristics && has_long_lines(&content) {
+        warn!(path = %path.display(), "skipping minified file (long lines)");
+        collector
+            .skipped
+            .push((path.to_path_buf(), SkipReason::Minified));
         return;
     }
 

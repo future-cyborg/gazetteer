@@ -2,8 +2,9 @@
 use gazetteer_core::parser::registry::ParserRegistry;
 use gazetteer_core::traversal::{FileMetadata, SkipReason};
 use gazetteer_core::types::IndexConfig;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tempfile::TempDir;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -57,6 +58,66 @@ impl FileMetadata for FakeFileMetadata {
         }
         if let Some(ref default) = self.default_content {
             return Ok(default.clone());
+        }
+        std::fs::read_to_string(path)
+    }
+}
+
+/// A FileMetadata that can make selected paths fail on stat or on read, and records how
+/// many times each path's content was read. Paths without an override fall back to the
+/// real filesystem.
+#[derive(Default)]
+struct TrackingMeta {
+    sizes: HashMap<PathBuf, u64>,
+    stat_fails: HashSet<PathBuf>,
+    unreadable: HashSet<PathBuf>,
+    reads: Mutex<HashMap<PathBuf, usize>>,
+}
+
+impl TrackingMeta {
+    fn with_size(mut self, path: impl Into<PathBuf>, size: u64) -> Self {
+        self.sizes.insert(path.into(), size);
+        self
+    }
+
+    fn with_failing_stat(mut self, path: impl Into<PathBuf>) -> Self {
+        self.stat_fails.insert(path.into());
+        self
+    }
+
+    fn with_permission_denied_read(mut self, path: impl Into<PathBuf>) -> Self {
+        self.unreadable.insert(path.into());
+        self
+    }
+
+    fn reads_of(&self, path: &Path) -> usize {
+        self.reads.lock().unwrap().get(path).copied().unwrap_or(0)
+    }
+}
+
+impl FileMetadata for TrackingMeta {
+    fn file_size(&self, path: &Path) -> std::io::Result<u64> {
+        if self.stat_fails.contains(path) {
+            return Err(std::io::Error::other("simulated stat failure"));
+        }
+        if let Some(&size) = self.sizes.get(path) {
+            return Ok(size);
+        }
+        Ok(std::fs::metadata(path)?.len())
+    }
+
+    fn read_to_string(&self, path: &Path) -> std::io::Result<String> {
+        *self
+            .reads
+            .lock()
+            .unwrap()
+            .entry(path.to_path_buf())
+            .or_insert(0) += 1;
+        if self.unreadable.contains(path) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "simulated permission denied",
+            ));
         }
         std::fs::read_to_string(path)
     }
@@ -260,13 +321,11 @@ fn test_traversal_skips_binary_files() {
     .unwrap();
     std::fs::write(workspace.join("main.py"), "def foo(): pass\n").unwrap();
 
+    // `|_| true`: image.png has no parser, and the NoParser check runs before the
+    // content read, so a registry-backed predicate would never reach binary detection.
     let config = IndexConfig::default();
     let meta = FakeFileMetadata::new();
-    let registry = ParserRegistry::new();
-
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |_| true);
 
     let skipped_names: Vec<&str> = result
         .skipped
@@ -1226,9 +1285,10 @@ fn test_traversal_gazetteerignore_wins_over_exclude_patterns() {
 }
 
 #[test]
-fn test_traversal_binary_wins_over_too_large() {
+fn test_traversal_too_large_wins_over_binary() {
     // A file that is both binary (non-UTF-8) and exceeds max_file_size_bytes should
-    // be reported as SkipReason::Binary (filter 7 before filter 8).
+    // be reported as SkipReason::TooLarge: the size check (stat only) runs before the
+    // content read, so the binary file is rejected without ever being read.
     let tmp = TempDir::new().unwrap();
     let workspace = tmp.path();
 
@@ -1241,9 +1301,8 @@ fn test_traversal_binary_wins_over_too_large() {
         ..Default::default()
     };
 
-    // FakeFileMetadata: read_to_string returns Err (simulating binary), file_size returns large
-    // We need a custom FakeFileMetadata that returns Err for read_to_string.
-    // Use the real filesystem — the actual binary file will fail read_to_string.
+    // file_size reports the file as large; the real binary content would fail
+    // read_to_string, but the size check rejects it first.
     let meta = FakeFileMetadata::new().with_size(binary_file.clone(), 1_000_000);
     let registry = ParserRegistry::new();
 
@@ -1259,8 +1318,8 @@ fn test_traversal_binary_wins_over_too_large() {
 
     assert_eq!(
         skip_reason,
-        Some(SkipReason::Binary),
-        "binary file should be reported as Binary even if it also exceeds max_file_size_bytes"
+        Some(SkipReason::TooLarge),
+        "oversized file should be reported as TooLarge even if its content is also binary"
     );
 }
 
@@ -1481,9 +1540,10 @@ fn test_non_special_lock_file_still_skipped_as_lock_file() {
 }
 
 #[test]
-fn test_special_file_with_long_line_keeps_minified_reason_without_parser() {
+fn test_special_file_with_long_line_reports_no_parser_before_minified() {
     // Real-indexing equivalent: registry-backed has_parser, exempt_special_files=false.
-    // README.md has no parser, so its recorded reason is unchanged.
+    // README.md has no parser, and the NoParser check runs before the content read
+    // (and so before the long-lines check), so the recorded reason is NoParser.
     let tmp = TempDir::new().unwrap();
     let workspace = tmp.path();
 
@@ -1505,8 +1565,15 @@ fn test_special_file_with_long_line_keeps_minified_reason_without_parser() {
         result
             .skipped
             .iter()
+            .any(|(p, r)| p.file_name().unwrap() == "README.md" && *r == SkipReason::NoParser),
+        "README.md without a parser must be skipped as NoParser (checked before the long-lines heuristic)"
+    );
+    assert!(
+        !result
+            .skipped
+            .iter()
             .any(|(p, r)| p.file_name().unwrap() == "README.md" && *r == SkipReason::Minified),
-        "README.md without a parser must keep the Minified skip reason"
+        "README.md without a parser must not be reported as Minified"
     );
 }
 
@@ -1628,5 +1695,162 @@ fn test_traversal_gitignored_directory_nested_files_not_reported() {
         file_names_in(&result.files).contains(&"included.py"),
         "included.py must reach files, got: {:?}",
         file_names_in(&result.files)
+    );
+}
+
+// ─── Rejection ordering: path/stat checks run before the content read ─────────
+
+#[test]
+fn test_traversal_unreadable_rejected_file_is_skipped_not_errored() {
+    // A file already rejected on size or parser grounds is never read, so an unreadable
+    // (permission-denied) one is recorded as a plain skip, not as an IO error.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let big = workspace.join("big.py");
+    let unparsed = workspace.join("unparsed.bin");
+    std::fs::write(&big, "def big(): pass\n").unwrap();
+    std::fs::write(&unparsed, "opaque").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = TrackingMeta::default()
+        .with_size(big.clone(), 100_000_000)
+        .with_permission_denied_read(big.clone())
+        .with_permission_denied_read(unparsed.clone());
+
+    let result = gazetteer_core::traversal::traverse_workspace(
+        workspace,
+        &config,
+        &meta,
+        false,
+        |path| !path.ends_with("unparsed.bin"),
+    );
+
+    assert!(
+        result
+            .skipped
+            .iter()
+            .any(|(p, r)| p.file_name().unwrap() == "big.py" && *r == SkipReason::TooLarge),
+        "unreadable oversized file must be skipped as TooLarge, got: {:?}",
+        result.skipped
+    );
+    assert!(
+        result
+            .skipped
+            .iter()
+            .any(|(p, r)| p.file_name().unwrap() == "unparsed.bin" && *r == SkipReason::NoParser),
+        "unreadable no-parser file must be skipped as NoParser, got: {:?}",
+        result.skipped
+    );
+    assert!(
+        result.errors.is_empty(),
+        "rejected files must not be read, so no IO error should be recorded, got: {:?}",
+        result.errors
+    );
+}
+
+#[test]
+fn test_traversal_rejected_files_are_not_read() {
+    // Oversized, no-parser, and file_patterns-excluded files are rejected before the
+    // content read. The accepted file is read exactly once (positive control, which
+    // also guards the path-key lookups below).
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let big = workspace.join("big.py");
+    let unparsed = workspace.join("unparsed.bin");
+    let excluded = workspace.join("lib.rs");
+    let accepted = workspace.join("ok.py");
+    for path in [&big, &unparsed, &excluded, &accepted] {
+        std::fs::write(path, "def f(): pass\n").unwrap();
+    }
+
+    let config = IndexConfig {
+        file_patterns: vec!["**/*.py".to_string()],
+        ..Default::default()
+    };
+    let meta = TrackingMeta::default().with_size(big.clone(), 100_000_000);
+
+    let result = gazetteer_core::traversal::traverse_workspace(
+        workspace,
+        &config,
+        &meta,
+        false,
+        |path| !path.ends_with("unparsed.bin"),
+    );
+
+    let reason_of = |name: &str| {
+        result
+            .skipped
+            .iter()
+            .find(|(p, _)| p.file_name().unwrap() == name)
+            .map(|(_, r)| r.clone())
+    };
+    assert_eq!(reason_of("big.py"), Some(SkipReason::TooLarge));
+    assert_eq!(reason_of("unparsed.bin"), Some(SkipReason::NoParser));
+    assert_eq!(reason_of("lib.rs"), Some(SkipReason::FilePattern));
+
+    assert_eq!(meta.reads_of(&big), 0, "oversized file must not be read");
+    assert_eq!(meta.reads_of(&unparsed), 0, "no-parser file must not be read");
+    assert_eq!(
+        meta.reads_of(&excluded),
+        0,
+        "file_patterns-excluded file must not be read"
+    );
+    assert_eq!(
+        meta.reads_of(&accepted),
+        1,
+        "accepted file must be read exactly once"
+    );
+}
+
+#[test]
+fn test_traversal_stat_failure_is_recorded_as_error() {
+    // If the size stat fails, the file is reported in `errors` (not silently dropped),
+    // and every enumerated file lands in exactly one of files / skipped / errors.
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path();
+
+    let flaky = workspace.join("flaky.py");
+    let accepted = workspace.join("ok.py");
+    std::fs::write(&flaky, "def flaky(): pass\n").unwrap();
+    std::fs::write(&accepted, "def ok(): pass\n").unwrap();
+
+    let config = IndexConfig::default();
+    let meta = TrackingMeta::default().with_failing_stat(flaky.clone());
+
+    let result = gazetteer_core::traversal::traverse_workspace(
+        workspace,
+        &config,
+        &meta,
+        false,
+        |_| true,
+    );
+
+    assert!(
+        result
+            .errors
+            .iter()
+            .any(|(p, msg)| p.file_name().unwrap() == "flaky.py" && msg.contains("simulated stat failure")),
+        "stat failure must be recorded in errors, got: {:?}",
+        result.errors
+    );
+    assert!(
+        !file_names_in(&result.files).contains(&"flaky.py"),
+        "stat-failed file must not reach files"
+    );
+    assert!(
+        !result.skipped.iter().any(|(p, _)| p.file_name().unwrap() == "flaky.py"),
+        "stat-failed file must not be reported as skipped"
+    );
+    assert_eq!(
+        file_names_in(&result.files),
+        vec!["ok.py"],
+        "unaffected file must still be accepted"
+    );
+    assert_eq!(
+        result.files.len() + result.skipped.len() + result.errors.len(),
+        2,
+        "files + skipped + errors must account for every enumerated file"
     );
 }
