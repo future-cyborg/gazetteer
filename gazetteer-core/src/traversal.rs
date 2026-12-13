@@ -214,12 +214,11 @@ fn walk_workspace(workspace_path: &Path, config: &IndexConfig) -> Vec<WalkEntry>
 
     // Walker A: full filtered walker (gitignore + gazetteerignore + exclude_patterns).
     // Its files are the in-scope result; its directories bound the walks below.
-    let (full_filtered, mut in_scope_dirs) =
-        collect_entries(&build_full_filtered_walker(
-            workspace_path,
-            &exclude_override,
-            in_git_repo,
-        ));
+    let (full_filtered, mut in_scope_dirs) = collect_entries(&build_full_filtered_walker(
+        workspace_path,
+        &exclude_override,
+        in_git_repo,
+    ));
     in_scope_dirs.insert(workspace_path.to_path_buf());
     let in_scope_dirs = Arc::new(in_scope_dirs);
 
@@ -290,7 +289,6 @@ fn walk_workspace(workspace_path: &Path, config: &IndexConfig) -> Vec<WalkEntry>
 
     entries
 }
-
 
 /// Build an exclude-pattern override matcher.
 fn build_exclude_override(

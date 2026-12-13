@@ -264,5 +264,8 @@ fn test_index_cache_exclusion_is_anchored_to_workspace_root() {
         stats.files_skipped, 1,
         "sub/.gazetteer.db is a regular unparsed file and must be counted: {stats:?}"
     );
-    assert_eq!(stats.files_scanned, stats.files_indexed + stats.files_skipped);
+    assert_eq!(
+        stats.files_scanned,
+        stats.files_indexed + stats.files_skipped
+    );
 }

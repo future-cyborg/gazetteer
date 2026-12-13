@@ -3108,11 +3108,8 @@ fn map_with(
     reserved: u32,
 ) -> OutputMap {
     let symbol_cache: HashMap<String, CachedSymbols> = HashMap::new();
-    let rankings: CachedRankings = compute_rankings(
-        &build_graph(&symbol_cache),
-        &RankingContext::default(),
-        &[],
-    );
+    let rankings: CachedRankings =
+        compute_rankings(&build_graph(&symbol_cache), &RankingContext::default(), &[]);
     let workspace: Vec<String> = workspace.iter().map(|s| s.to_string()).collect();
     let active: Vec<String> = active.iter().map(|s| s.to_string()).collect();
     let mentioned: Vec<String> = mentioned.iter().map(|s| s.to_string()).collect();
