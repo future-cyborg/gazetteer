@@ -5,7 +5,7 @@ description: Use at the start of a coding task in a repo you haven't explored ye
 
 # Gazetteer
 
-CLI that parses a codebase with tree-sitter, ranks files/symbols with a PageRank-style dependency graph, and returns a token-budgeted map — or answers targeted "where is X defined/referenced" queries more cheaply than a full map.
+CLI that parses a codebase with tree-sitter, ranks files/symbols with a PageRank-style dependency graph, and returns a token-budgeted map — or answers targeted "where is X defined/referenced" queries more cheaply than a full map. It surfaces structure — which files/symbols exist, where they live, and how they rank — not semantics: it will not explain *why* code behaves a given way. Treat its output as a pointer to where to look, then read the actual file(s) for reasoning and behavior.
 
 ## Protocol
 
@@ -29,6 +29,7 @@ The request/response shapes documented below are accurate as of this writing. If
 3. Orient: `generate` with workspace-relative `context.active_files` / `mentioned_identifiers` and an explicit `constraints.max_tokens` (don't rely on the default budget — see Gotchas), piped through `jq -r .map`.
 4. Follow up on a specific symbol with `query`, always setting `query.kind: "definition"` (and `file_pattern` if you can narrow it) — unfiltered queries return everything in the cache (see Gotchas).
 5. Don't call `generate` on every turn. It's an orientation/refresh step — reuse its output and prefer `query` for incremental lookups.
+6. Both `generate` and `query` stop at structure (signatures, doc comments, rank, line numbers) — once they've pointed you at the right file(s)/symbol(s), read the actual source to understand behavior before editing it.
 
 ## Commands — when to use them
 
