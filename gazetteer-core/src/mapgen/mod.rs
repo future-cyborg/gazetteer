@@ -158,9 +158,9 @@ pub fn count_tokens(s: &str) -> u32 {
 
 /// Generate a map from ranked symbols, fitting within the token budget.
 ///
-/// The binary search operates on the entry list built by [`build_entries`]:
+/// The binary search operates on the entry list built by `build_entries`:
 ///   1. A front tier guarantees visibility for active files and special files
-///      (see [`build_entries`] for the exact layout).
+///      (see `build_entries` for the exact layout).
 ///   2. Binary search finds the maximum prefix of the entry list that fits.
 ///   3. The renderer groups the selected entries by file and renders each file.
 pub fn generate_map(req: &MapRequest<'_>) -> OutputMap {
