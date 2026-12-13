@@ -123,9 +123,10 @@ pub(super) fn workspace_setup_with_config(
         .extend(ws_config.exclude_patterns.clone());
     // Gazetteer's own cache is not source: exclude it like any user exclude so it is out of
     // scope (not walked, not counted in files_scanned/files_skipped) for index and generate.
-    index_config
-        .exclude_patterns
-        .extend(cache_exclude_patterns(workspace, &global_config.cache_directory));
+    index_config.exclude_patterns.extend(cache_exclude_patterns(
+        workspace,
+        &global_config.cache_directory,
+    ));
     index_config.index_submodules = global_config.index_submodules;
     index_config.max_file_size_bytes = global_config.max_file_size_bytes;
     index_config.parse_timeout_ms = u64::from(global_config.parser_timeout_seconds) * 1000;
@@ -161,7 +162,11 @@ fn cache_exclude_patterns(workspace: &Path, cache_directory: &str) -> Vec<String
     if rel.is_empty() {
         return Vec::new();
     }
-    vec![format!("/{rel}"), format!("/{rel}-wal"), format!("/{rel}-shm")]
+    vec![
+        format!("/{rel}"),
+        format!("/{rel}-wal"),
+        format!("/{rel}-shm"),
+    ]
 }
 
 #[cfg(test)]
@@ -170,19 +175,29 @@ mod tests {
     use std::path::Path;
 
     fn expect(cache: &str) -> Vec<String> {
-        vec![format!("/{cache}"), format!("/{cache}-wal"), format!("/{cache}-shm")]
+        vec![
+            format!("/{cache}"),
+            format!("/{cache}-wal"),
+            format!("/{cache}-shm"),
+        ]
     }
 
     #[test]
     fn test_default_cache_is_anchored_at_root() {
         let ws = Path::new("/ws");
-        assert_eq!(cache_exclude_patterns(ws, ".gazetteer.db"), expect(".gazetteer.db"));
+        assert_eq!(
+            cache_exclude_patterns(ws, ".gazetteer.db"),
+            expect(".gazetteer.db")
+        );
     }
 
     #[test]
     fn test_relative_cache_in_subdirectory_keeps_its_path() {
         let ws = Path::new("/ws");
-        assert_eq!(cache_exclude_patterns(ws, "state/cache.db"), expect("state/cache.db"));
+        assert_eq!(
+            cache_exclude_patterns(ws, "state/cache.db"),
+            expect("state/cache.db")
+        );
         assert_eq!(cache_exclude_patterns(ws, "./cache.db"), expect("cache.db"));
     }
 

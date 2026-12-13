@@ -761,13 +761,28 @@ fn assert_same_index_stats(
     expected: &gazetteer_core::types::IndexStats,
     actual: &gazetteer_core::types::IndexStats,
 ) {
-    assert_eq!(actual.files_scanned, expected.files_scanned, "files_scanned");
-    assert_eq!(actual.files_indexed, expected.files_indexed, "files_indexed");
+    assert_eq!(
+        actual.files_scanned, expected.files_scanned,
+        "files_scanned"
+    );
+    assert_eq!(
+        actual.files_indexed, expected.files_indexed,
+        "files_indexed"
+    );
     assert_eq!(actual.files_cached, expected.files_cached, "files_cached");
-    assert_eq!(actual.files_skipped, expected.files_skipped, "files_skipped");
-    assert_eq!(actual.total_symbols, expected.total_symbols, "total_symbols");
+    assert_eq!(
+        actual.files_skipped, expected.files_skipped,
+        "files_skipped"
+    );
+    assert_eq!(
+        actual.total_symbols, expected.total_symbols,
+        "total_symbols"
+    );
     let errors = |s: &gazetteer_core::types::IndexStats| -> Vec<(String, String)> {
-        s.errors.iter().map(|e| (e.file.clone(), e.error.clone())).collect()
+        s.errors
+            .iter()
+            .map(|e| (e.file.clone(), e.error.clone()))
+            .collect()
     };
     assert_eq!(errors(actual), errors(expected), "errors");
 }
@@ -812,7 +827,10 @@ fn test_index_traversal_matches_index_workspace_stats() {
         false,
     );
 
-    assert_eq!(direct.files_indexed, 2, "a.py and b.py should be indexed: {direct:?}");
+    assert_eq!(
+        direct.files_indexed, 2,
+        "a.py and b.py should be indexed: {direct:?}"
+    );
     assert_same_index_stats(&direct, &split);
 
     // Warm run on the same connections: cache hits must also agree.
@@ -828,6 +846,9 @@ fn test_index_traversal_matches_index_workspace_stats() {
         false,
     );
 
-    assert_eq!(direct_warm.files_cached, 2, "warm run should hit the cache for both files");
+    assert_eq!(
+        direct_warm.files_cached, 2,
+        "warm run should hit the cache for both files"
+    );
     assert_same_index_stats(&direct_warm, &split_warm);
 }

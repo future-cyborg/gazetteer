@@ -150,9 +150,10 @@ fn test_traversal_skips_lock_files() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let skipped_names: Vec<&str> = result
         .skipped
@@ -193,9 +194,10 @@ fn test_traversal_skips_minified_by_name() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let skipped_names: Vec<&str> = result
         .skipped
@@ -234,9 +236,10 @@ fn test_traversal_does_not_skip_dotmin_prefix() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let minified_skipped: Vec<_> = result
         .skipped
@@ -264,9 +267,10 @@ fn test_traversal_skips_minified_by_long_lines() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let skipped_names: Vec<&str> = result
         .skipped
@@ -297,13 +301,8 @@ fn test_traversal_does_not_skip_file_with_one_long_outlier_line() {
     // would route it to NoParser and it could never reach `files`.
     let config = IndexConfig::default();
     let meta = FakeFileMetadata::new();
-    let result = gazetteer_core::traversal::traverse_workspace(
-        workspace,
-        &config,
-        &meta,
-        false,
-        |_| true,
-    );
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |_| true);
 
     assert!(
         !result
@@ -336,7 +335,8 @@ fn test_traversal_skips_binary_files() {
     // content read, so a registry-backed predicate would never reach binary detection.
     let config = IndexConfig::default();
     let meta = FakeFileMetadata::new();
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |_| true);
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |_| true);
 
     let skipped_names: Vec<&str> = result
         .skipped
@@ -368,9 +368,10 @@ fn test_traversal_skips_large_files() {
     let meta = FakeFileMetadata::new().with_size(large_file.clone(), 1_000_000);
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let skipped_names: Vec<&str> = result
         .skipped
@@ -406,9 +407,10 @@ fn test_traversal_respects_gitignore() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let file_names: Vec<&str> = result
         .files
@@ -440,9 +442,10 @@ fn test_traversal_respects_gazetteerignore() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let file_names: Vec<&str> = result
         .files
@@ -479,9 +482,10 @@ fn test_traversal_skips_submodule_git_file() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let file_names: Vec<String> = result
         .files
@@ -504,9 +508,10 @@ fn test_traversal_empty_workspace() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     assert!(
         result.files.is_empty(),
@@ -616,9 +621,10 @@ fn test_traversal_symlink_circular_loop() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let file_names: Vec<&str> = result
         .files
@@ -652,10 +658,13 @@ fn test_traversal_index_submodules_true() {
         index_submodules: true,
         ..Default::default()
     };
-    let include_result =
-        gazetteer_core::traversal::traverse_workspace(workspace, &include_config, &meta, false, |path| {
-            registry.get_parser_for_path(path).is_some()
-        });
+    let include_result = gazetteer_core::traversal::traverse_workspace(
+        workspace,
+        &include_config,
+        &meta,
+        false,
+        |path| registry.get_parser_for_path(path).is_some(),
+    );
 
     let include_files: Vec<String> = include_result
         .files
@@ -672,10 +681,13 @@ fn test_traversal_index_submodules_true() {
         index_submodules: false,
         ..Default::default()
     };
-    let exclude_result =
-        gazetteer_core::traversal::traverse_workspace(workspace, &exclude_config, &meta, false, |path| {
-            registry.get_parser_for_path(path).is_some()
-        });
+    let exclude_result = gazetteer_core::traversal::traverse_workspace(
+        workspace,
+        &exclude_config,
+        &meta,
+        false,
+        |path| registry.get_parser_for_path(path).is_some(),
+    );
 
     let exclude_files: Vec<String> = exclude_result
         .files
@@ -707,9 +719,10 @@ fn test_traversal_nested_gazetteerignore_respected() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let file_names: Vec<String> = result
         .files
@@ -756,9 +769,10 @@ fn test_traversal_nested_gitignore_respected() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let file_names: Vec<String> = result
         .files
@@ -804,9 +818,10 @@ fn test_traversal_workspace_subdirectory_of_git_repo() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(&subdir, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(&subdir, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let file_names: Vec<String> = result
         .files
@@ -841,9 +856,10 @@ fn test_traversal_workspace_not_in_git_repo() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let file_names: Vec<&str> = result
         .files
@@ -897,9 +913,10 @@ fn test_traversal_multiple_independent_git_repos() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let file_names: Vec<String> = result
         .files
@@ -960,9 +977,10 @@ fn test_traversal_git_directory_always_traversed() {
         index_submodules: false,
         ..Default::default()
     };
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let file_names: Vec<String> = result
         .files
@@ -1001,9 +1019,10 @@ fn test_traversal_exclude_patterns() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let file_names: Vec<String> = result
         .files
@@ -1045,9 +1064,10 @@ fn test_traversal_skipped_contains_gitignore_reason() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let gitignore_skipped: Vec<&str> = result
         .skipped
@@ -1087,9 +1107,10 @@ fn test_traversal_skipped_contains_gazetteerignore_reason() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let gazetteerignore_skipped: Vec<&str> = result
         .skipped
@@ -1133,9 +1154,10 @@ fn test_traversal_skipped_contains_exclude_pattern_reason() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let exclude_skipped: Vec<String> = result
         .skipped
@@ -1183,9 +1205,10 @@ fn test_traversal_large_text_file_rejected_without_full_buffering() {
     let meta = FakeFileMetadata::new().with_size(large_file.clone(), 10_000_000);
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let too_large_skipped: Vec<&str> = result
         .skipped
@@ -1234,9 +1257,10 @@ fn test_traversal_git_info_exclude_skips_file() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let gitignore_skipped: Vec<&str> = result
         .skipped
@@ -1278,9 +1302,10 @@ fn test_traversal_gazetteerignore_wins_over_exclude_patterns() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let skip_reason = result
         .skipped
@@ -1317,9 +1342,10 @@ fn test_traversal_too_large_wins_over_binary() {
     let meta = FakeFileMetadata::new().with_size(binary_file.clone(), 1_000_000);
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let skip_reason = result
         .skipped
@@ -1357,9 +1383,10 @@ fn test_traversal_skips_all_lock_files() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let lock_skipped: Vec<&str> = result
         .skipped
@@ -1396,9 +1423,10 @@ fn test_gazetteerignore_respected_in_non_git_workspace() {
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
 
-    let result = gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
-        registry.get_parser_for_path(path).is_some()
-    });
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     let file_names: Vec<&str> = result
         .files
@@ -1564,13 +1592,10 @@ fn test_special_file_with_long_line_reports_no_parser_before_minified() {
     let config = IndexConfig::default();
     let meta = FakeFileMetadata::new();
     let registry = ParserRegistry::new();
-    let result = gazetteer_core::traversal::traverse_workspace(
-        workspace,
-        &config,
-        &meta,
-        false,
-        |path| registry.get_parser_for_path(path).is_some(),
-    );
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            registry.get_parser_for_path(path).is_some()
+        });
 
     assert!(
         result
@@ -1602,13 +1627,8 @@ fn test_special_file_with_parser_and_long_line_still_minified_without_flag() {
 
     let config = IndexConfig::default();
     let meta = FakeFileMetadata::new();
-    let result = gazetteer_core::traversal::traverse_workspace(
-        workspace,
-        &config,
-        &meta,
-        false,
-        |_| true,
-    );
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |_| true);
 
     for name in ["setup.py", "mix.exs"] {
         assert!(
@@ -1690,7 +1710,10 @@ fn test_traversal_gitignored_directory_nested_files_not_reported() {
         result.files
     );
     assert!(
-        !result.skipped.iter().any(|(p, _)| p.starts_with(&build_dir)),
+        !result
+            .skipped
+            .iter()
+            .any(|(p, _)| p.starts_with(&build_dir)),
         "files nested under gitignored build/ must not appear in skipped, got: {:?}",
         result.skipped
     );
@@ -1729,13 +1752,10 @@ fn test_traversal_unreadable_rejected_file_is_skipped_not_errored() {
         .with_permission_denied_read(big.clone())
         .with_permission_denied_read(unparsed.clone());
 
-    let result = gazetteer_core::traversal::traverse_workspace(
-        workspace,
-        &config,
-        &meta,
-        false,
-        |path| !path.ends_with("unparsed.bin"),
-    );
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            !path.ends_with("unparsed.bin")
+        });
 
     assert!(
         result
@@ -1782,13 +1802,10 @@ fn test_traversal_rejected_files_are_not_read() {
     };
     let meta = TrackingMeta::default().with_size(big.clone(), 100_000_000);
 
-    let result = gazetteer_core::traversal::traverse_workspace(
-        workspace,
-        &config,
-        &meta,
-        false,
-        |path| !path.ends_with("unparsed.bin"),
-    );
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |path| {
+            !path.ends_with("unparsed.bin")
+        });
 
     let reason_of = |name: &str| {
         result
@@ -1802,7 +1819,11 @@ fn test_traversal_rejected_files_are_not_read() {
     assert_eq!(reason_of("lib.rs"), Some(SkipReason::FilePattern));
 
     assert_eq!(meta.reads_of(&big), 0, "oversized file must not be read");
-    assert_eq!(meta.reads_of(&unparsed), 0, "no-parser file must not be read");
+    assert_eq!(
+        meta.reads_of(&unparsed),
+        0,
+        "no-parser file must not be read"
+    );
     assert_eq!(
         meta.reads_of(&excluded),
         0,
@@ -1830,19 +1851,15 @@ fn test_traversal_stat_failure_is_recorded_as_error() {
     let config = IndexConfig::default();
     let meta = TrackingMeta::default().with_failing_stat(flaky.clone());
 
-    let result = gazetteer_core::traversal::traverse_workspace(
-        workspace,
-        &config,
-        &meta,
-        false,
-        |_| true,
-    );
+    let result =
+        gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, |_| true);
 
     assert!(
         result
             .errors
             .iter()
-            .any(|(p, msg)| p.file_name().unwrap() == "flaky.py" && msg.contains("simulated stat failure")),
+            .any(|(p, msg)| p.file_name().unwrap() == "flaky.py"
+                && msg.contains("simulated stat failure")),
         "stat failure must be recorded in errors, got: {:?}",
         result.errors
     );
@@ -1851,7 +1868,10 @@ fn test_traversal_stat_failure_is_recorded_as_error() {
         "stat-failed file must not reach files"
     );
     assert!(
-        !result.skipped.iter().any(|(p, _)| p.file_name().unwrap() == "flaky.py"),
+        !result
+            .skipped
+            .iter()
+            .any(|(p, _)| p.file_name().unwrap() == "flaky.py"),
         "stat-failed file must not be reported as skipped"
     );
     assert_eq!(
@@ -1957,10 +1977,7 @@ fn test_map_scope_views_match_direct_traversals() {
         .with_permission_denied_read(workspace.join("Cargo.lock"));
 
     let scoped = gazetteer_core::traversal::traverse_workspace_with_map_scope(
-        workspace,
-        &config,
-        &meta,
-        py_or_md,
+        workspace, &config, &meta, py_or_md,
     );
     let direct_index =
         gazetteer_core::traversal::traverse_workspace(workspace, &config, &meta, false, py_or_md);
@@ -1991,16 +2008,46 @@ fn test_map_scope_views_match_direct_traversals() {
     // Coverage: the fixture really hits each rejection path, so the equivalence above is
     // not vacuous.
     let skipped = &scoped.index.skipped;
-    assert_eq!(skip_reason_for(skipped, "ignored.py"), Some(SkipReason::Gitignore));
-    assert_eq!(skip_reason_for(skipped, "package-lock.json"), Some(SkipReason::LockFile));
-    assert_eq!(skip_reason_for(skipped, "Cargo.lock"), Some(SkipReason::LockFile));
-    assert_eq!(skip_reason_for(skipped, "build.min.yml"), Some(SkipReason::Minified));
-    assert_eq!(skip_reason_for(skipped, "README.md"), Some(SkipReason::Minified));
-    assert_eq!(skip_reason_for(skipped, "notes.txt"), Some(SkipReason::NoParser));
-    assert_eq!(skip_reason_for(skipped, "notes.md"), Some(SkipReason::FilePattern));
-    assert_eq!(skip_reason_for(skipped, "data.py"), Some(SkipReason::Binary));
-    assert_eq!(skip_reason_for(skipped, "big.py"), Some(SkipReason::TooLarge));
-    assert_eq!(skip_reason_for(skipped, "dep.py"), Some(SkipReason::Submodule));
+    assert_eq!(
+        skip_reason_for(skipped, "ignored.py"),
+        Some(SkipReason::Gitignore)
+    );
+    assert_eq!(
+        skip_reason_for(skipped, "package-lock.json"),
+        Some(SkipReason::LockFile)
+    );
+    assert_eq!(
+        skip_reason_for(skipped, "Cargo.lock"),
+        Some(SkipReason::LockFile)
+    );
+    assert_eq!(
+        skip_reason_for(skipped, "build.min.yml"),
+        Some(SkipReason::Minified)
+    );
+    assert_eq!(
+        skip_reason_for(skipped, "README.md"),
+        Some(SkipReason::Minified)
+    );
+    assert_eq!(
+        skip_reason_for(skipped, "notes.txt"),
+        Some(SkipReason::NoParser)
+    );
+    assert_eq!(
+        skip_reason_for(skipped, "notes.md"),
+        Some(SkipReason::FilePattern)
+    );
+    assert_eq!(
+        skip_reason_for(skipped, "data.py"),
+        Some(SkipReason::Binary)
+    );
+    assert_eq!(
+        skip_reason_for(skipped, "big.py"),
+        Some(SkipReason::TooLarge)
+    );
+    assert_eq!(
+        skip_reason_for(skipped, "dep.py"),
+        Some(SkipReason::Submodule)
+    );
     assert!(
         scoped.index.errors.is_empty(),
         "an unreadable special lock file must not surface as an index error, got: {:?}",
@@ -2010,7 +2057,10 @@ fn test_map_scope_views_match_direct_traversals() {
     // The map view keeps the special files the index view rejected, and nothing else.
     let map_names = file_names_in(&scoped.map_files);
     for name in ["main.py", "package-lock.json", "build.min.yml", "README.md"] {
-        assert!(map_names.contains(&name), "{name} must be in map_files, got: {map_names:?}");
+        assert!(
+            map_names.contains(&name),
+            "{name} must be in map_files, got: {map_names:?}"
+        );
     }
     for name in [
         "Cargo.lock",
@@ -2021,7 +2071,10 @@ fn test_map_scope_views_match_direct_traversals() {
         "big.py",
         "dep.py",
     ] {
-        assert!(!map_names.contains(&name), "{name} must not be in map_files, got: {map_names:?}");
+        assert!(
+            !map_names.contains(&name),
+            "{name} must not be in map_files, got: {map_names:?}"
+        );
     }
 }
 
@@ -2044,19 +2097,25 @@ fn test_map_scope_reads_and_stats_each_file_at_most_once() {
     let meta = TrackingMeta::default();
 
     let scoped = gazetteer_core::traversal::traverse_workspace_with_map_scope(
-        workspace,
-        &config,
-        &meta,
-        py_only,
+        workspace, &config, &meta, py_only,
     );
 
     assert!(
         scoped.index.files.contains(&main),
         "main.py must be accepted by the index view"
     );
-    assert!(scoped.map_files.contains(&main), "main.py must be in map_files");
-    assert!(scoped.map_files.contains(&readme), "README.md must be in map_files");
-    assert!(scoped.map_files.contains(&notes), "notes.txt must be in map_files");
+    assert!(
+        scoped.map_files.contains(&main),
+        "main.py must be in map_files"
+    );
+    assert!(
+        scoped.map_files.contains(&readme),
+        "README.md must be in map_files"
+    );
+    assert!(
+        scoped.map_files.contains(&notes),
+        "notes.txt must be in map_files"
+    );
 
     for path in [&main, &readme, &notes] {
         assert_eq!(

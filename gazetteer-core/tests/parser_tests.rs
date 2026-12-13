@@ -712,7 +712,10 @@ fn test_rust_parser_does_not_duplicate_impl_methods() {
         .iter()
         .filter(|s| s.name == "new" && s.kind == SymbolKind::Definition)
         .count();
-    assert_eq!(new_count, 1, "method `new` should be extracted exactly once");
+    assert_eq!(
+        new_count, 1,
+        "method `new` should be extracted exactly once"
+    );
 
     let mut seen = std::collections::HashSet::new();
     for sym in &result.symbols {

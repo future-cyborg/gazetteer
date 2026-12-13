@@ -8,13 +8,16 @@ use std::process::Command;
 
 fn main() {
     let pkg_version = std::env::var("CARGO_PKG_VERSION").expect("cargo sets CARGO_PKG_VERSION");
-    let manifest_dir =
-        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
     let workspace_root = Path::new(&manifest_dir).join("..");
 
     let version = match git_short_sha(&workspace_root) {
         Some(sha) => {
-            let suffix = if git_is_dirty(&workspace_root) { "-dirty" } else { "" };
+            let suffix = if git_is_dirty(&workspace_root) {
+                "-dirty"
+            } else {
+                ""
+            };
             format!("{pkg_version} ({sha}{suffix})")
         }
         None => pkg_version,
