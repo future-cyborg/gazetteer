@@ -203,9 +203,13 @@ mod tests {
 
     #[test]
     fn test_absolute_cache_inside_workspace_becomes_relative() {
-        let ws = Path::new("/ws");
+        // Build a real, host-native absolute path (rather than a hardcoded Unix-style
+        // literal) so this exercises `Path::is_absolute()`/`strip_prefix()` correctly
+        // on every host OS, including Windows where a leading `/` alone is not absolute.
+        let ws = std::env::current_dir().expect("cwd");
+        let cache_path = ws.join(".gazetteer.db");
         assert_eq!(
-            cache_exclude_patterns(ws, "/ws/.gazetteer.db"),
+            cache_exclude_patterns(&ws, cache_path.to_str().expect("utf-8 path")),
             expect(".gazetteer.db")
         );
     }
