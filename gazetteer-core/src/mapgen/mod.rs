@@ -4,11 +4,21 @@
 //! and produces a map string that fits within a token budget. The algorithm:
 //!
 //! 1. Special files that have no ranked symbols (README, package.json, CI configs, etc.)
-//!    are prepended to the ranked symbol list so they always appear first. Special
-//!    files with ranked symbols appear in their natural rank position.
-//! 2. A binary search finds the maximum prefix of the combined list that fits within
-//!    the token budget (`max_tokens`, approximated as 4 chars = 1 token).
-//! 3. The selected entries are rendered in the requested [`MapFormat`]:
+//!    are prepended to the ranked symbol list as header-only entries so they always
+//!    appear first.
+//! 2. Reservation: each active file, and each special file that has ranked symbols,
+//!    gets up to `reserved_symbols_per_file` of its own top-ranked symbols placed ahead
+//!    of the general ranking cutoff. Reserved symbols are interleaved round-robin
+//!    across files (1st symbol of each file, then 2nd of each, ...). Active files
+//!    that have no definition symbols get a header-only placeholder in the same tier.
+//!    Symbols whose name exactly matches a mentioned identifier are reserved too
+//!    (capped at `reserved_symbols_per_file` in total).
+//! 3. All remaining ranked symbols follow in global rank order, minus anything reserved.
+//! 4. A binary search finds the maximum prefix of the combined list that fits within
+//!    the token budget (`max_tokens`, approximated as 4 chars = 1 token). Budget
+//!    cutoff is applied generically over this list, so reserved entries are only
+//!    dropped if the budget cannot hold the front tier itself.
+//! 5. The selected entries are rendered in the requested [`MapFormat`]:
 //!    [`MapFormat::Tree`] (default), [`MapFormat::Json`], or [`MapFormat::Markdown`].
 //!
 //! When no active files are provided, the budget is multiplied by
@@ -117,6 +127,12 @@ pub struct MapRequest<'a> {
     pub file_contents: &'a HashMap<String, String>,
     /// Token budget multiplier when no active files are provided.
     pub no_active_files_multiplier: u32,
+    /// Number of top-ranked symbols reserved per active file (and per special
+    /// file that has ranked symbols), placed ahead of the general rank-based
+    /// cutoff. The same count caps the mentioned-identifier reservation in total.
+    /// `0` disables symbol reservation (active files with no definitions still get a
+    /// header-only placeholder). See `GlobalConfig::reserved_symbols_per_file`.
+    pub reserved_symbols_per_file: u32,
 }
 
 /// Output of map generation.
@@ -142,33 +158,13 @@ pub fn count_tokens(s: &str) -> u32 {
 
 /// Generate a map from ranked symbols, fitting within the token budget.
 ///
-/// The binary search operates on the ranked symbol list:
-///   1. Special files without ranked symbols are prepended (as symbol-less entries).
-///   2. Binary search finds the maximum prefix of ranked_symbols that fits.
-///   3. The renderer groups the selected symbols by file and renders each file.
+/// The binary search operates on the entry list built by [`build_entries`]:
+///   1. A front tier guarantees visibility for active files and special files
+///      (see [`build_entries`] for the exact layout).
+///   2. Binary search finds the maximum prefix of the entry list that fits.
+///   3. The renderer groups the selected entries by file and renders each file.
 pub fn generate_map(req: &MapRequest<'_>) -> OutputMap {
-    // Step 1: Collect special files and identify which lack ranked symbols.
-    let special = collect_special_files(req.workspace_files);
-    let special_set: HashSet<&str> = special.iter().map(|s| s.as_str()).collect();
-
-    // Step 2: Build the combined list for binary search.
-    // Layout: symbol-less special file headers first; then all ranked symbols in rank order.
-    let mut entries: Vec<Entry> = Vec::new();
-    let special_files_with_symbols: HashSet<&str> = req
-        .ranked_symbols
-        .iter()
-        .filter(|s| special_set.contains(s.file.as_str()))
-        .map(|s| s.file.as_str())
-        .collect();
-
-    for sf in &special {
-        if !special_files_with_symbols.contains(sf.as_str()) {
-            entries.push(Entry::SpecialFile(sf.clone()));
-        }
-    }
-    for sym in req.ranked_symbols {
-        entries.push(Entry::Symbol(sym.clone()));
-    }
+    let entries = build_entries(req);
 
     let effective_budget = if req.active_files.is_empty() {
         req.max_tokens
@@ -245,6 +241,138 @@ pub fn generate_map(req: &MapRequest<'_>) -> OutputMap {
         included_file_paths: files_ordered,
         included_symbols_per_file,
     }
+}
+
+/// Build the ordered entry list that the budget search runs over.
+///
+/// Layout, front to back:
+///   1. Header-only `SpecialFile` entries for special files with no ranked symbols.
+///   2. Header-only `SpecialFile` placeholders for active files that exist in the
+///      workspace but have no definition symbols.
+///   3. Round-robin reservation: up to `reserved_symbols_per_file` top-ranked symbols
+///      for each file in the reservation set (deduped active files, then special
+///      files that have ranked symbols), interleaved across files
+///      (1st symbol of each file, then 2nd of each file, ...).
+///   4. Capped reservation of symbols whose name exactly matches a
+///      `mentioned_identifiers` entry, in global rank order, not already reserved.
+///   5. All remaining ranked symbols in global rank order, skipping any reserved above.
+///
+/// Reserved symbols are tracked by their index in `req.ranked_symbols`, so
+/// the dedup in step 5 is exact even if two rankings share `(file, name, line)`.
+fn build_entries(req: &MapRequest<'_>) -> Vec<Entry> {
+    let cap = req.reserved_symbols_per_file as usize;
+    let special = collect_special_files(req.workspace_files);
+    let special_set: HashSet<&str> = special.iter().map(|s| s.as_str()).collect();
+    let workspace_set: HashSet<&str> = req.workspace_files.iter().map(|s| s.as_str()).collect();
+
+    let special_files_with_symbols: HashSet<&str> = req
+        .ranked_symbols
+        .iter()
+        .filter(|s| special_set.contains(s.file.as_str()))
+        .map(|s| s.file.as_str())
+        .collect();
+    let files_with_definitions: HashSet<&str> = req
+        .ranked_symbols
+        .iter()
+        .filter(|s| s.kind == SymbolKind::Definition)
+        .map(|s| s.file.as_str())
+        .collect();
+
+    // Deduped active files, in request order.
+    let mut active_unique: Vec<&str> = Vec::new();
+    let mut seen_active: HashSet<&str> = HashSet::new();
+    for f in req.active_files {
+        if seen_active.insert(f.as_str()) {
+            active_unique.push(f.as_str());
+        }
+    }
+
+    // Reservation set: active files first, then special files with symbols (workspace order).
+    let mut reservation_files: Vec<&str> = active_unique.clone();
+    for sf in &special {
+        if special_files_with_symbols.contains(sf.as_str()) && !seen_active.contains(sf.as_str()) {
+            reservation_files.push(sf.as_str());
+        }
+    }
+
+    let mut entries: Vec<Entry> = Vec::new();
+    // Files that already have a header entry in the front tier.
+    let mut headed: HashSet<&str> = HashSet::new();
+
+    // Step 1: symbol-less special file headers.
+    for sf in &special {
+        if !special_files_with_symbols.contains(sf.as_str()) {
+            entries.push(Entry::SpecialFile(sf.clone()));
+            headed.insert(sf.as_str());
+        }
+    }
+
+    // Step 2: header-only placeholders for active files with no definitions.
+    for &f in &active_unique {
+        if workspace_set.contains(f) && !files_with_definitions.contains(f) && headed.insert(f) {
+            entries.push(Entry::SpecialFile(f.to_string()));
+        }
+    }
+
+    // Step 3: round-robin reservation of each reserved file's top symbols.
+    // `ranked_symbols` is sorted by rank descending, so the first `cap` indices
+    // per file are that file's highest-ranked symbols.
+    let file_pos: HashMap<&str, usize> = reservation_files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (*f, i))
+        .collect();
+    let mut per_file: Vec<Vec<usize>> = vec![Vec::new(); reservation_files.len()];
+    if cap > 0 {
+        for (idx, sym) in req.ranked_symbols.iter().enumerate() {
+            if let Some(&pos) = file_pos.get(sym.file.as_str())
+                && per_file[pos].len() < cap
+            {
+                per_file[pos].push(idx);
+            }
+        }
+    }
+
+    let mut reserved: HashSet<usize> = HashSet::new();
+    let rounds = per_file.iter().map(Vec::len).max().unwrap_or(0);
+    for round in 0..rounds {
+        for queue in &per_file {
+            if let Some(&idx) = queue.get(round) {
+                reserved.insert(idx);
+                entries.push(Entry::Symbol(req.ranked_symbols[idx].clone()));
+            }
+        }
+    }
+
+    // Step 4: capped exact-name reservation for mentioned identifiers (global rank order).
+    if cap > 0 && !req.mentioned_identifiers.is_empty() {
+        let mentioned: HashSet<&str> = req
+            .mentioned_identifiers
+            .iter()
+            .map(|s| s.as_str())
+            .collect();
+        let mut taken = 0usize;
+        for (idx, sym) in req.ranked_symbols.iter().enumerate() {
+            if taken >= cap {
+                break;
+            }
+            if reserved.contains(&idx) || !mentioned.contains(sym.name.as_str()) {
+                continue;
+            }
+            reserved.insert(idx);
+            entries.push(Entry::Symbol(sym.clone()));
+            taken += 1;
+        }
+    }
+
+    // Step 5: remaining symbols in global rank order.
+    for (idx, sym) in req.ranked_symbols.iter().enumerate() {
+        if !reserved.contains(&idx) {
+            entries.push(Entry::Symbol(sym.clone()));
+        }
+    }
+
+    entries
 }
 
 /// Render a map for a given slice of entries.

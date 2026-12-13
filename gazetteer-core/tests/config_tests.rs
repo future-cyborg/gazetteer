@@ -399,6 +399,7 @@ fn test_line_truncation_truncates_long_lines() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -455,6 +456,7 @@ fn test_tree_output_format_contains_tree_structure() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);

@@ -34,6 +34,13 @@ pub struct GlobalConfig {
     /// Token budget multiplier applied when no active files are provided.
     #[serde(default = "default_multiplier_when_no_active_files")]
     pub multiplier_when_no_active_files: u32,
+    /// Number of top-ranked symbols reserved per active file, per exact
+    /// `mentioned_identifiers` match, and per special file that has ranked
+    /// symbols — guaranteeing they appear in the generated map ahead of the
+    /// general rank-based budget cutoff, even if their individual symbol
+    /// ranks would otherwise be cut.
+    #[serde(default = "default_reserved_symbols_per_file")]
+    pub reserved_symbols_per_file: u32,
     /// Whether to index git submodules.
     #[serde(default)]
     pub index_submodules: bool,
@@ -75,6 +82,9 @@ fn default_max_file_size_bytes() -> u64 {
 fn default_multiplier_when_no_active_files() -> u32 {
     8
 }
+fn default_reserved_symbols_per_file() -> u32 {
+    4
+}
 fn default_exclude_patterns() -> Vec<String> {
     let mut patterns = vec![
         "**/node_modules/**".to_string(),
@@ -95,6 +105,7 @@ impl Default for GlobalConfig {
             parser_timeout_seconds: default_parser_timeout_seconds(),
             max_file_size_bytes: default_max_file_size_bytes(),
             multiplier_when_no_active_files: default_multiplier_when_no_active_files(),
+            reserved_symbols_per_file: default_reserved_symbols_per_file(),
             index_submodules: false,
             exclude_patterns: default_exclude_patterns(),
         }

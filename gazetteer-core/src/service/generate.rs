@@ -157,6 +157,7 @@ pub fn service_generate_map(req: GenerateMapRequest) -> Result<GenerateMapRespon
             options,
             max_tokens,
             no_active_files_multiplier: global_config.multiplier_when_no_active_files,
+            reserved_symbols_per_file: global_config.reserved_symbols_per_file,
         });
         (rankings, output)
     }));
@@ -328,7 +329,16 @@ struct MapGenParams<'a> {
     options: MapOptions,
     max_tokens: u32,
     no_active_files_multiplier: u32,
+    reserved_symbols_per_file: u32,
 }
+
+/// Bump whenever `generate_map`'s entry-selection/rendering algorithm changes
+/// in a way that would make a previously-cached map's content incorrect or
+/// stale (e.g. the Option A reserved-symbols change). Folded into the map
+/// cache key so old cached maps are treated as a miss instead of served
+/// stale, without needing a full `CACHE_VERSION` bump (which would also wipe
+/// the symbols/graph/rankings tables for no reason).
+const MAP_ALGO_VERSION: u32 = 2;
 
 /// Generate the output map, using the cache when all inputs match.
 fn generate_or_load_map(p: MapGenParams<'_>) -> crate::mapgen::OutputMap {
@@ -345,6 +355,7 @@ fn generate_or_load_map(p: MapGenParams<'_>) -> crate::mapgen::OutputMap {
         options,
         max_tokens,
         no_active_files_multiplier,
+        reserved_symbols_per_file,
     } = p;
     let ranking_fp = rankings_fingerprint(&rankings.rankings);
     let files_fp = files_list_fingerprint(all_files);
@@ -352,9 +363,9 @@ fn generate_or_load_map(p: MapGenParams<'_>) -> crate::mapgen::OutputMap {
     // as on its file set or rankings, so the content fingerprint is always part of the key.
     let files_mode = options.refresh == RefreshMode::Files;
     let map_fp = if files_mode {
-        format!("{files_fp}|{content_fp}")
+        format!("{files_fp}|{content_fp}|algo{MAP_ALGO_VERSION}")
     } else {
-        format!("{ranking_fp}|{content_fp}")
+        format!("{ranking_fp}|{content_fp}|algo{MAP_ALGO_VERSION}")
     };
 
     // Check map cache (skip for Always mode)
@@ -420,6 +431,7 @@ fn generate_or_load_map(p: MapGenParams<'_>) -> crate::mapgen::OutputMap {
         workspace_files: all_files,
         file_contents,
         no_active_files_multiplier,
+        reserved_symbols_per_file,
     };
     let out = generate_map(&map_req);
 
