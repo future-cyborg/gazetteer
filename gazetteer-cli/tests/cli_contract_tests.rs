@@ -238,6 +238,63 @@ fn test_version_flag_exits_0_with_plain_text() {
     );
 }
 
+/// `--version` must be `gazetteer <semver>`, plus ` (<sha>)` or ` (<sha>-dirty)` when built
+/// from a git checkout. The SHA and dirty state vary, so only their shape is checked.
+#[test]
+fn test_version_flag_shape_includes_git_sha_in_checkout() {
+    let output = Command::new(gazetteer_bin())
+        .arg("--version")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("failed to run gazetteer --version");
+    assert_eq!(
+        output.status.code().unwrap_or(-1),
+        0,
+        "gazetteer --version must exit 0"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout.trim_end();
+
+    // Shape: `gazetteer <semver>[ (<sha>[-dirty])]`
+    let rest = line
+        .strip_prefix("gazetteer ")
+        .unwrap_or_else(|| panic!("version output must start with 'gazetteer ', got: {line}"));
+    let (semver, suffix) = match rest.split_once(" (") {
+        Some((semver, suffix)) => (semver, Some(suffix)),
+        None => (rest, None),
+    };
+    assert_eq!(
+        semver,
+        env!("CARGO_PKG_VERSION"),
+        "version must start with the Cargo.toml semver"
+    );
+
+    let in_checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(".git")
+        .exists();
+    match suffix {
+        Some(suffix) => {
+            let inner = suffix
+                .strip_suffix(')')
+                .unwrap_or_else(|| panic!("git suffix must end with ')', got: {line}"));
+            let sha = inner.strip_suffix("-dirty").unwrap_or(inner);
+            assert!(
+                sha.len() >= 7
+                    && sha
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "git suffix must be >=7 lowercase hex chars (optionally '-dirty'), got: {line}"
+            );
+        }
+        None => assert!(
+            !in_checkout,
+            "built from a git checkout but --version has no git SHA suffix, got: {line}"
+        ),
+    }
+}
+
 // ─── Error JSON shape ───────────────────────────────────────────────────
 
 /// Error response must be exactly `{"error": {"code": "...", "message": "..."}}` —
