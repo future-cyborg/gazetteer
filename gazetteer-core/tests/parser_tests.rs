@@ -694,6 +694,36 @@ fn test_rust_parser_extracts_definitions() {
 }
 
 #[test]
+#[cfg(feature = "lang-rust")]
+fn test_rust_parser_does_not_duplicate_impl_methods() {
+    // Methods inside `impl` bodies match two tags.scm patterns; each syntactic
+    // occurrence must still yield exactly one symbol.
+    let registry = ParserRegistry::new();
+    let parser = registry
+        .get_parser_for_extension("rs")
+        .expect("Rust parser should be registered with lang-rust feature");
+
+    let code = fixture_content("sample.rs");
+    let result = parser.parse(&code, "sample.rs");
+    assert!(result.success, "Rust parse should succeed");
+
+    let new_count = result
+        .symbols
+        .iter()
+        .filter(|s| s.name == "new" && s.kind == SymbolKind::Definition)
+        .count();
+    assert_eq!(new_count, 1, "method `new` should be extracted exactly once");
+
+    let mut seen = std::collections::HashSet::new();
+    for sym in &result.symbols {
+        assert!(
+            seen.insert((sym.name.clone(), sym.line, format!("{:?}", sym.kind))),
+            "duplicate symbol emitted: {sym:?}"
+        );
+    }
+}
+
+#[test]
 #[cfg(feature = "lang-go")]
 fn test_go_parser_extracts_definitions() {
     let registry = ParserRegistry::new();
