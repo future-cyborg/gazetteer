@@ -56,7 +56,7 @@ pub struct SchemaOutput {
 
 /// Gazetteer — language-agnostic codebase mapping for AI agents.
 #[derive(Parser)]
-#[command(name = "gazetteer", version, about)]
+#[command(name = "gazetteer", version = env!("GAZETTEER_VERSION"), about)]
 pub struct Cli {
     /// Log level for stderr tracing output (global `--log-level`). Parsed as a `tracing` `EnvFilter` directive; an unparseable value falls back to `warn`.
     #[arg(long, global = true, default_value = "warn")]
