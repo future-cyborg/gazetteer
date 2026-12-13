@@ -2,9 +2,12 @@
 use gazetteer_core::cache;
 use gazetteer_core::graph::build_graph;
 use gazetteer_core::mapgen::{
-    CachedMap, MapFormat, MapRequest, collect_special_files, generate_map, is_special_file,
+    CachedMap, MapFormat, MapRequest, OutputMap, collect_special_files, generate_map,
+    is_special_file,
 };
-use gazetteer_core::ranking::{RankingContext, compute_rankings, compute_symbol_rankings};
+use gazetteer_core::ranking::{
+    CachedRankings, RankedSymbol, RankingContext, compute_rankings, compute_symbol_rankings,
+};
 use gazetteer_core::types::{CachedSymbols, Symbol, SymbolKind};
 use std::collections::HashMap;
 
@@ -85,6 +88,7 @@ fn test_generate_map_empty_workspace() {
         workspace_files: &files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -116,6 +120,7 @@ fn test_generate_map_max_tokens_zero() {
         workspace_files: &files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -153,6 +158,7 @@ fn test_generate_map_all_entries_exceed_budget() {
         workspace_files: &files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -194,6 +200,7 @@ fn test_map_respects_token_budget() {
         workspace_files: &files,
         file_contents: &std::collections::HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -230,6 +237,7 @@ fn test_map_includes_all_symbols_when_budget_is_large() {
         workspace_files: &files,
         file_contents: &std::collections::HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -269,6 +277,7 @@ fn test_map_higher_ranked_symbols_included_over_lower() {
         workspace_files: &files,
         file_contents: &std::collections::HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -306,6 +315,7 @@ fn test_special_file_no_symbols_appears_as_filename_only() {
         workspace_files: &all_files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -363,6 +373,7 @@ fn test_special_file_readme_appears_in_map() {
         workspace_files: &all_files,
         file_contents: &std::collections::HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -399,7 +410,7 @@ fn test_special_file_not_duplicated() {
         symbol_cache: &symbol_cache,
         rankings: &rankings,
         ranked_symbols: &compute_symbol_rankings(&rankings, &graph, &symbol_cache),
-        active_files: &[],
+        active_files: &["main.py".to_string()],
         mentioned_files: &[],
         mentioned_identifiers: &[],
         max_tokens: 100_000,
@@ -408,6 +419,7 @@ fn test_special_file_not_duplicated() {
         workspace_files: &all_files,
         file_contents: &std::collections::HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -463,6 +475,7 @@ fn test_tree_format_produces_nonempty_output() {
         workspace_files: &files,
         file_contents: &std::collections::HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -496,6 +509,7 @@ fn test_json_format_produces_valid_json() {
         workspace_files: &files,
         file_contents: &std::collections::HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -531,6 +545,7 @@ fn test_markdown_format_produces_nonempty_output() {
         workspace_files: &files,
         file_contents: &std::collections::HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -564,6 +579,7 @@ fn test_tree_format_uses_pipe_prefix() {
         workspace_files: &files,
         file_contents: &std::collections::HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -596,6 +612,7 @@ fn test_tree_format_line_truncation() {
         workspace_files: &files,
         file_contents: &std::collections::HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -867,6 +884,7 @@ fn test_output_metadata_tokens_used() {
         workspace_files: &files,
         file_contents: &std::collections::HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -900,6 +918,7 @@ fn test_output_metadata_files_included() {
         workspace_files: &files,
         file_contents: &std::collections::HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1033,6 +1052,7 @@ fn test_symbol_level_budget_cuts_within_file() {
         workspace_files: &files,
         file_contents: &std::collections::HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1077,6 +1097,7 @@ fn test_tree_no_leading_gap_marker_when_line1_shown() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1125,6 +1146,7 @@ fn test_tree_leading_gap_marker_when_line1_not_shown() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1171,6 +1193,7 @@ fn test_tree_scope_expansion_shows_enclosing_class() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1220,6 +1243,7 @@ fn test_tree_scope_expansion_gap_closing() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1262,6 +1286,7 @@ fn test_tree_no_scope_expansion_without_file_contents() {
         workspace_files: &files,
         file_contents: &HashMap::new(), // no contents
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1302,6 +1327,7 @@ fn test_tree_trailing_gap_marker_when_last_shown_not_last_line() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1355,6 +1381,7 @@ fn test_tree_no_trailing_gap_marker_when_last_shown_is_last_line() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1408,6 +1435,7 @@ fn test_active_files_budget_used_as_is() {
         workspace_files: &files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
     let output = generate_map(&req);
     // With active files, budget is 1 token (no multiplier) — nothing should fit
@@ -1448,6 +1476,7 @@ fn test_binary_search_finds_maximum_fitting_prefix() {
         workspace_files: &files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
     let full_output = generate_map(&req_full);
     let full_tokens = count_tokens(&full_output.map);
@@ -1513,6 +1542,7 @@ fn test_no_active_files_budget_multiplier_applied() {
         workspace_files: &files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
     let output_no_active = generate_map(&req_no_active);
 
@@ -1564,6 +1594,7 @@ fn test_tree_multi_level_scope_chain_three_levels() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1613,6 +1644,7 @@ fn test_tree_adjacent_blank_line_after_shown_line_pulled_in() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1665,6 +1697,7 @@ fn test_tree_multi_line_scope_header_continuation() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1704,6 +1737,7 @@ fn test_tree_multi_line_signature_continuation_lines() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1738,6 +1772,7 @@ fn test_tree_no_padding_lines_added() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1786,6 +1821,7 @@ fn test_tree_ellipsis_between_two_shown_lines() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1834,6 +1870,7 @@ fn test_tree_truncates_multibyte_unicode() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1879,6 +1916,7 @@ fn test_tree_scope_signature_10_line_cap() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1920,6 +1958,7 @@ fn test_json_format_fields_and_reference_exclusion() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -1982,6 +2021,7 @@ fn test_json_context_field_content() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2030,6 +2070,7 @@ fn test_json_special_file_no_symbols() {
         workspace_files: &all_files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2069,6 +2110,7 @@ fn test_json_empty_file_contents() {
         workspace_files: &files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2121,6 +2163,7 @@ fn test_markdown_format_structure_and_reference_exclusion() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2192,6 +2235,7 @@ fn test_markdown_code_fence_content() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2227,6 +2271,7 @@ fn test_markdown_special_file_no_symbols() {
         workspace_files: &files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2258,6 +2303,7 @@ fn test_markdown_special_file_no_symbols_no_code_fences() {
         workspace_files: &files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2302,6 +2348,7 @@ fn test_markdown_language_identifier_in_fence() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2344,6 +2391,7 @@ fn test_github_workflows_yml_is_special() {
         workspace_files: &all_files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2377,6 +2425,7 @@ fn test_special_file_tree_rendering_shape() {
         workspace_files: &files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2496,6 +2545,7 @@ fn test_special_file_dropped_when_budget_too_small() {
         workspace_files: &all_files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2536,6 +2586,7 @@ fn test_json_context_window_five_lines_and_eof() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2607,6 +2658,7 @@ fn test_json_output_files_in_ranked_order() {
         workspace_files: &files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2662,6 +2714,7 @@ fn test_markdown_output_files_in_ranked_order() {
         workspace_files: &files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2705,6 +2758,7 @@ fn test_markdown_context_window_five_lines_and_eof() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2764,6 +2818,7 @@ fn test_json_line_truncation_applied() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2805,6 +2860,7 @@ fn test_markdown_fallback_to_symbol_name_when_no_file_contents() {
         workspace_files: &files,
         file_contents: &HashMap::new(),
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2850,6 +2906,7 @@ fn test_markdown_language_identifier_fallback_no_extension() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2893,6 +2950,7 @@ fn test_tree_no_trailing_dots_when_no_shown_lines() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -2954,6 +3012,7 @@ fn test_tree_scope_expansion_flat_indentation_c_style() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -3000,6 +3059,7 @@ fn test_tree_scope_expansion_decorator_above_function() {
         workspace_files: &files,
         file_contents: &file_contents,
         no_active_files_multiplier: 8,
+        reserved_symbols_per_file: 4,
     };
 
     let output = generate_map(&req);
@@ -3008,5 +3068,255 @@ fn test_tree_scope_expansion_decorator_above_function() {
         output.map.contains("@property"),
         "decorator line above function definition should be included in scope context; got:\n{}",
         output.map
+    );
+}
+
+// ─── Symbol Reservation Tests ─────────────────────────────────────────────────
+
+fn ranked_sym(file: &str, name: &str, line: u32, rank: f64) -> RankedSymbol {
+    RankedSymbol {
+        file: file.to_string(),
+        name: name.to_string(),
+        line,
+        kind: SymbolKind::Definition,
+        rank,
+    }
+}
+
+/// Eight high-ranked symbols in `big.py`; with an 80-token budget these fill the map
+/// and push anything ranked below them out of the budget.
+fn crowding_symbols() -> Vec<RankedSymbol> {
+    (0..20)
+        .map(|i| {
+            ranked_sym(
+                "big.py",
+                &format!("big_function_with_long_name_{i:02}"),
+                i + 1,
+                1.0 - f64::from(i) * 0.01,
+            )
+        })
+        .collect()
+}
+
+/// Build and run a map from handcrafted ranked symbols (no symbol cache needed).
+fn map_with(
+    ranked: &[RankedSymbol],
+    workspace: &[&str],
+    active: &[&str],
+    mentioned: &[&str],
+    max_tokens: u32,
+    reserved: u32,
+) -> OutputMap {
+    let symbol_cache: HashMap<String, CachedSymbols> = HashMap::new();
+    let rankings: CachedRankings = compute_rankings(
+        &build_graph(&symbol_cache),
+        &RankingContext::default(),
+        &[],
+    );
+    let workspace: Vec<String> = workspace.iter().map(|s| s.to_string()).collect();
+    let active: Vec<String> = active.iter().map(|s| s.to_string()).collect();
+    let mentioned: Vec<String> = mentioned.iter().map(|s| s.to_string()).collect();
+
+    let req = MapRequest {
+        symbol_cache: &symbol_cache,
+        rankings: &rankings,
+        ranked_symbols: ranked,
+        active_files: &active,
+        mentioned_files: &[],
+        mentioned_identifiers: &mentioned,
+        max_tokens,
+        format: MapFormat::Tree,
+        line_truncation: 100,
+        workspace_files: &workspace,
+        file_contents: &HashMap::new(),
+        no_active_files_multiplier: 8,
+        reserved_symbols_per_file: reserved,
+    };
+    generate_map(&req)
+}
+
+fn included_names(output: &OutputMap, file: &str) -> Vec<String> {
+    output
+        .included_symbols_per_file
+        .get(file)
+        .map(|v| v.iter().map(|(name, _, _)| name.clone()).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn test_active_file_symbols_survive_tight_budget_via_reservation() {
+    // Mirrors the real gap: active file hot.py has symbols that all rank below every
+    // symbol in big.py, so a tight budget normally cuts all of hot.py out of the map.
+    let mut ranked = crowding_symbols();
+    ranked.push(ranked_sym("hot.py", "hot_alpha", 1, 0.001));
+    ranked.push(ranked_sym("hot.py", "hot_beta", 2, 0.0005));
+    let workspace = ["big.py", "hot.py"];
+
+    let baseline = map_with(&ranked, &workspace, &["hot.py"], &[], 80, 0);
+    assert!(
+        !baseline.included_symbols_per_file.contains_key("hot.py"),
+        "precondition: without reservation the tight budget must exclude hot.py entirely"
+    );
+
+    let reserved = map_with(&ranked, &workspace, &["hot.py"], &[], 80, 2);
+    assert_eq!(
+        included_names(&reserved, "hot.py"),
+        vec!["hot_alpha".to_string(), "hot_beta".to_string()],
+        "active file's top symbols must be reserved ahead of the rank cutoff"
+    );
+    assert!(
+        !included_names(&reserved, "big.py").is_empty(),
+        "remaining budget should still be spent on the general ranking"
+    );
+}
+
+#[test]
+fn test_active_files_reservation_round_robin_interleaves() {
+    // a.py outranks b.py overall, so a plain rank-order cutoff would take all of a.py first.
+    let ranked = vec![
+        ranked_sym("a.py", "a_one", 1, 0.9),
+        ranked_sym("a.py", "a_two", 2, 0.8),
+        ranked_sym("a.py", "a_three", 3, 0.7),
+        ranked_sym("b.py", "b_one", 1, 0.3),
+        ranked_sym("b.py", "b_two", 2, 0.2),
+        ranked_sym("b.py", "b_three", 3, 0.1),
+    ];
+    let workspace = ["a.py", "b.py"];
+    let active = ["a.py", "b.py"];
+
+    // Smallest budget that fits exactly two symbols: round-robin must give one to each file.
+    let two = (0..=2000)
+        .map(|b| map_with(&ranked, &workspace, &active, &[], b, 3))
+        .find(|o| o.symbols_included >= 2)
+        .expect("some budget should fit two symbols");
+    assert_eq!(two.symbols_included, 2);
+    assert_eq!(included_names(&two, "a.py"), vec!["a_one".to_string()]);
+    assert_eq!(included_names(&two, "b.py"), vec!["b_one".to_string()]);
+
+    // Smallest budget that fits four symbols: two from each file, interleaved.
+    let four = (0..=2000)
+        .map(|b| map_with(&ranked, &workspace, &active, &[], b, 3))
+        .find(|o| o.symbols_included >= 4)
+        .expect("some budget should fit four symbols");
+    assert_eq!(four.symbols_included, 4);
+    assert_eq!(
+        included_names(&four, "a.py"),
+        vec!["a_one".to_string(), "a_two".to_string()]
+    );
+    assert_eq!(
+        included_names(&four, "b.py"),
+        vec!["b_one".to_string(), "b_two".to_string()]
+    );
+}
+
+#[test]
+fn test_mentioned_identifier_overlapping_reserved_symbol_not_duplicated() {
+    // shared_name is reserved via the active-file round-robin (a.py, cap 2) and is also
+    // an exact mentioned identifier. It must appear exactly once.
+    let ranked = vec![
+        ranked_sym("a.py", "a_top", 1, 0.9),
+        ranked_sym("a.py", "shared_name", 2, 0.5),
+        ranked_sym("a.py", "a_low", 3, 0.1),
+        ranked_sym("c.py", "c_top", 1, 0.8),
+    ];
+    let out = map_with(
+        &ranked,
+        &["a.py", "c.py"],
+        &["a.py"],
+        &["shared_name"],
+        100_000,
+        2,
+    );
+
+    assert_eq!(
+        out.symbols_included, 4,
+        "each ranked symbol should be listed exactly once"
+    );
+    let a_names = included_names(&out, "a.py");
+    assert_eq!(
+        a_names.iter().filter(|n| *n == "shared_name").count(),
+        1,
+        "shared_name must not be duplicated: {a_names:?}"
+    );
+    assert_eq!(a_names.len(), 3);
+}
+
+#[test]
+fn test_active_file_without_definitions_gets_header_placeholder() {
+    // stub.py is active and exists in the workspace, but has no symbols at all.
+    let ranked = vec![ranked_sym("main.py", "main_fn", 1, 0.5)];
+    let workspace = ["main.py", "stub.py"];
+
+    // With a budget that fits only one entry, the front-tier placeholder wins over the symbol.
+    let first = (0..=2000)
+        .map(|b| map_with(&ranked, &workspace, &["stub.py"], &[], b, 4))
+        .find(|o| !o.map.is_empty())
+        .expect("some budget should fit one entry");
+    assert_eq!(first.included_file_paths, vec!["stub.py".to_string()]);
+    assert_eq!(first.symbols_included, 0);
+
+    // Placeholder is still emitted when symbol reservation is disabled.
+    let disabled = map_with(&ranked, &workspace, &["stub.py"], &[], 100_000, 0);
+    assert_eq!(
+        disabled
+            .included_file_paths
+            .iter()
+            .filter(|f| *f == "stub.py")
+            .count(),
+        1,
+        "stub.py should appear exactly once"
+    );
+}
+
+#[test]
+fn test_special_file_with_symbols_gets_top_symbols_reserved() {
+    // setup.py is a special file with ranked symbols that rank below big.py's symbols.
+    // Before reservation it had no inclusion guarantee at all.
+    let mut ranked = crowding_symbols();
+    ranked.push(ranked_sym("setup.py", "setup_alpha", 1, 0.001));
+    ranked.push(ranked_sym("setup.py", "setup_beta", 2, 0.0005));
+    let workspace = ["big.py", "setup.py"];
+    // No active files: the budget is multiplied by 8, so 10 tokens is an effective 80.
+
+    let baseline = map_with(&ranked, &workspace, &[], &[], 10, 0);
+    assert!(
+        !baseline.included_symbols_per_file.contains_key("setup.py"),
+        "precondition: without reservation the tight budget must exclude setup.py"
+    );
+
+    let reserved = map_with(&ranked, &workspace, &[], &[], 10, 2);
+    assert_eq!(
+        included_names(&reserved, "setup.py"),
+        vec!["setup_alpha".to_string(), "setup_beta".to_string()],
+    );
+}
+
+#[test]
+fn test_mentioned_identifier_exact_match_reserved() {
+    // parse_config lives in a non-active, non-special file ranked below big.py.
+    let mut ranked = crowding_symbols();
+    ranked.push(ranked_sym("utils.py", "parse_config", 1, 0.001));
+    ranked.push(ranked_sym("utils.py", "unrelated_helper", 2, 0.0005));
+    let workspace = ["big.py", "utils.py"];
+    // No active files: the budget is multiplied by 8, so 10 tokens is an effective 80.
+
+    let baseline = map_with(&ranked, &workspace, &[], &["parse_config"], 10, 0);
+    assert!(
+        !baseline.included_symbols_per_file.contains_key("utils.py"),
+        "precondition: reservation disabled means the tight budget excludes utils.py"
+    );
+
+    let reserved = map_with(&ranked, &workspace, &[], &["parse_config"], 10, 2);
+    assert_eq!(
+        included_names(&reserved, "utils.py"),
+        vec!["parse_config".to_string()],
+        "only the exactly-mentioned symbol should be reserved"
+    );
+
+    // Substring matches do not count as mentions.
+    let substring = map_with(&ranked, &workspace, &[], &["parse"], 10, 2);
+    assert!(
+        !substring.included_symbols_per_file.contains_key("utils.py"),
+        "partial name 'parse' must not reserve parse_config"
     );
 }
