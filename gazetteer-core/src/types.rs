@@ -13,7 +13,10 @@ use serde::{Deserialize, Serialize};
 ///   Cached symbols are only reused when the effective parser is unchanged, so
 ///   `language_override` changes and grammar upgrades reparse. Version 2 tables
 ///   lack the column and are dropped and recreated on open.
-pub const CACHE_VERSION: u32 = 3;
+/// - 4: the parser emits one symbol per `@name` node. Version 3 caches can hold
+///   duplicate entries for methods inside `impl`/`trait` bodies (Rust), so they
+///   must not be reused.
+pub const CACHE_VERSION: u32 = 4;
 
 /// Optional metadata attached to a symbol by the parser.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

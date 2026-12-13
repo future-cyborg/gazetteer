@@ -131,6 +131,11 @@ impl Parser for TreeSitterParser {
         let mut matches = cursor.matches(query, tree.root_node(), code_bytes);
 
         let mut symbols = Vec::new();
+        // Some tags.scm files have overlapping patterns (e.g. Rust matches a
+        // method inside an `impl` body via two patterns), so one syntactic
+        // occurrence can produce several matches. Keep only the first match
+        // per `@name` node. Node ids are unique within this tree.
+        let mut seen_name_nodes = std::collections::HashSet::new();
 
         while let Some(m) = matches.next() {
             // Each match has captures. We look for @name captures paired with
@@ -150,6 +155,9 @@ impl Parser for TreeSitterParser {
             }
 
             if let (Some(node), Some(k)) = (name_node, kind) {
+                if !seen_name_nodes.insert(node.id()) {
+                    continue;
+                }
                 let name = match node.utf8_text(code_bytes) {
                     Ok(n) => n.to_string(),
                     Err(_) => continue,
