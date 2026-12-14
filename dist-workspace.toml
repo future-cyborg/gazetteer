@@ -7,6 +7,9 @@ members = ["cargo:."]
 cargo-dist-version = "0.34.0"
 # CI backends to support
 ci = "github"
+# Allow the generated CI workflow to drift from the dist-generated template
+# (e.g. pinned action versions bumped by dependabot) without failing `dist plan`.
+allow-dirty = ["ci"]
 # The installers to generate for each app
 installers = ["shell", "powershell"]
 # Target platforms to build apps for (Rust target-triple syntax)

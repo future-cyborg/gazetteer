@@ -76,7 +76,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.89
+      # Pinned via `with.toolchain` (not the action @rev) so Dependabot can't
+      # bump this to a nonexistent Rust version. Keep in sync with
+      # `rust-version` in Cargo.toml when the MSRV changes.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.89"
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --locked
 
