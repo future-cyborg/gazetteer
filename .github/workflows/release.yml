@@ -45,8 +45,38 @@ on:
       - '**[0-9]+.[0-9]+.[0-9]+*'
 
 jobs:
+  # Fails fast with a clear error if the pushed tag doesn't match the workspace
+  # version, instead of letting `dist plan`/`dist host` fail later with a
+  # confusing raw `cargo metadata` error (mirrors the equivalent check in
+  # publish-crates.yml's "Resolve version and check it matches the tag" step).
+  # Not cargo-dist generated content; covered by `allow-dirty = ["ci"]` in
+  # dist-workspace.toml.
+  verify-tag-version:
+    if: ${{ !github.event.pull_request }}
+    runs-on: "ubuntu-22.04"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check tag matches workspace version
+        run: |
+          set -euo pipefail
+          version=$(awk -F'"' '/^\[workspace\.package\]/{f=1} f && /^version = /{print $2; exit}' Cargo.toml)
+          if [[ -z "$version" ]]; then
+            echo "::error::could not determine workspace version from Cargo.toml" >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag '$GITHUB_REF_NAME' does not match workspace version 'v$version' in Cargo.toml" >&2
+            exit 1
+          fi
+          echo "Tag matches workspace version $version"
+
   # Run 'dist plan' (or host) to determine what tasks we need to do
   plan:
+    needs:
+      - verify-tag-version
+    if: ${{ always() && (needs.verify-tag-version.result == 'skipped' || needs.verify-tag-version.result == 'success') }}
     runs-on: "ubuntu-22.04"
     outputs:
       val: ${{ steps.plan.outputs.manifest }}
