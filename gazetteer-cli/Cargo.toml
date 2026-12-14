@@ -79,7 +79,7 @@ lang-dart     = ["gazetteer-core/lang-dart"]
 lang-nix      = ["gazetteer-core/lang-nix"]
 
 [dependencies]
-gazetteer-core = { path = "../gazetteer-core", version = "0.1.0", default-features = false }
+gazetteer-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 clap = { workspace = true }
