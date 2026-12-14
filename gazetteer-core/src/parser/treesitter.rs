@@ -143,7 +143,7 @@ impl Parser for TreeSitterParser {
             let mut name_node = None;
             let mut kind = None;
 
-            for capture in m.captures {
+            for capture in m.captures() {
                 let capture_name = &query.capture_names()[capture.index as usize];
                 if *capture_name == "name" {
                     name_node = Some(capture.node);
