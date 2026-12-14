@@ -1,0 +1,24 @@
+# Config for `cargo release` (https://github.com/crate-ci/cargo-release).
+# Install: `cargo install cargo-release`. See CONTRIBUTING.md's "Releasing"
+# section for the full release flow — this tool is used only for its
+# version-bump step.
+#
+# This workspace shares one version across all members (gazetteer-core,
+# gazetteer-cli) via [workspace.package].version.
+shared-version = true
+tag-name = "v{{version}}"
+
+# Tagging, publishing, and pushing are all done manually, *after* a PR
+# merges to main. This repo only allows PRs to land via rebase-merge
+# (squash and merge-commit are disabled), so a release tag must point at a
+# commit that's actually reachable from main, never an unmerged/orphan
+# commit on a feature branch. `cargo-release`'s default pipeline would
+# commit, tag, and push all in one shot on the current branch — before the
+# commit is ever merged. Disable all three stages here so the default
+# `cargo release ... --execute` invocation is always safe for this repo;
+# only the version-bump + commit stages run.
+tag = false
+publish = false
+push = false
+
+pre-release-commit-message = "chore: release {{version}}"
