@@ -72,7 +72,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   msrv:
-    name: msrv (1.89)
+    name: msrv (1.90)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -81,7 +81,7 @@ jobs:
       # `rust-version` in Cargo.toml when the MSRV changes.
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.89"
+          toolchain: "1.90"
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --locked
 
